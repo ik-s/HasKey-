@@ -12,6 +12,8 @@
     "@offchase/core": "workspace:*",
     "@offchase/hashkey-vault": "workspace:*",
     "@offchase/hsp-adapter": "workspace:*",
-    "viem": "2.58.8"
+    "viem": "2.58.8",
+    "pdfjs-dist": "4.10.38",
+    "zod": "^3.25.76"
   }
 }

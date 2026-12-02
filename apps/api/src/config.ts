@@ -20,7 +20,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { ViemVault } from "@offchase/hashkey-vault";
 import { McpHspGateway } from "@offchase/hsp-adapter";
 import type { HspGateway } from "@offchase/core";
-import { MemoryHsp } from "./mock/hsp.js";
+import { MOCK_USDC, MemoryHsp } from "./mock/hsp.js";
 import { createMockTradeEngine } from "./trade/mock.js";
 import { TradeEngine, type TradeConfig } from "./trade/engine.js";
 import { createTradeHandler } from "./trade/server.js";
@@ -72,7 +72,7 @@ export async function createAppFromEnv(rawEnv: Env = process.env) {
     buyer2: need(env, "BUYER_AGENT_KEY_2") as Hex,
     supplier: need(env, "SUPPLIER_AGENT_KEY") as Hex,
   };
-  const signing = [keys.buyer1, keys.buyer2, ...(env.ADMIN_PRIVATE_KEY ? [env.ADMIN_PRIVATE_KEY as Hex] : [])];
+  const signing = [keys.buyer1, keys.buyer2, ...(env.GUARDIAN_PRIVATE_KEY ? [env.GUARDIAN_PRIVATE_KEY as Hex] : []), ...(env.ADMIN_PRIVATE_KEY ? [env.ADMIN_PRIVATE_KEY as Hex] : [])];
   const wallets = Object.fromEntries(signing.map((k) => {
     const account = privateKeyToAccount(k);
     return [account.address, createWalletClient({ chain, transport, account })];
@@ -102,9 +102,12 @@ export async function createAppFromEnv(rawEnv: Env = process.env) {
     hsp = new MemoryHsp();
   }
 
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+  const stamp = crypto.randomUUID();
   const engine = new TradeEngine({
     vault,
+    policyKey: need(env,"POLICY_APPROVER_KEY") as Hex, writerKey: need(env,"EVIDENCE_WRITER_KEY") as Hex,
+    settlementToken: hspMode === "mock" ? MOCK_USDC : need(env,"HSP_TOKEN_ADDRESS"),
+    evidenceDir: env.EVIDENCE_DIR ?? ".haskey-evidence", vaultRpc:rpc, settlementRpc: env.HSP_READ_RPC,
     hsp,
     buyerKeys: [keys.buyer1, keys.buyer2],
     supplierKey: keys.supplier,

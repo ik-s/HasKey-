@@ -11,7 +11,7 @@ export interface TxLink {
 export type SecurityActivity = { id: string; title: string; description: string; tone: Tone; time: string; actor?: string; tx?: TxLink };
 
 export type Company = "buyer" | "supplier";
-export const COMPANIES: Record<Company, string> = { buyer: "빈랩", supplier: "생두 공급사" };
+export const COMPANIES: Record<Company, string> = { buyer: "커피의 신", supplier: "원두종결" };
 export type SecurityScenario = "reset" | "start" | "detect" | "attempt" | "replace" | "settle" | "retry";
 export const SECURITY_SCENARIOS: SecurityScenario[] = ["reset", "start", "detect", "attempt", "replace", "settle", "retry"];
 export type SecurityPaymentState = "pending" | "checking" | "submitted" | "settled" | "blocked" | "failed" | "review";
@@ -135,7 +135,19 @@ export interface VaultSummary {
   adminOnServer: boolean;
 }
 
+export interface DocumentCaseView {
+  paymentId: string;
+  contract: { contractId: string; payee: string; amountUnits: string; asset: string; token: string; chainId: number };
+  policy: { agentId: string; maxUnits: string; mandate: number; block: number };
+  documents: { id: string; filename: string; sha256: string; registeredAt: string; excerpt: string; quarantined: boolean }[];
+  request?: { id: string; payee: string; amountUnits: string; asset: string; token: string; chainId: number; documentId: string; source: "simulation" };
+  decision?: { result: "APPROVE" | "REJECT"; reasons: string[] };
+  execution?: { freeze: string; freezeTx: string | null; hspSigned: string; hspSubmitted: string; settlement: string; actualUnits: string | null; mode: string };
+  evidenceIds: string[];
+}
+
 export interface SecurityView {
+  documents?: Record<string,DocumentCaseView>;
   company: Company;
   trade: SecurityTrade;
   agents: SecurityAgent[];

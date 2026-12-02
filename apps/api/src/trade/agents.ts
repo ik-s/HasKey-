@@ -3,43 +3,15 @@
 //   구매 Agent(구매사): 청구서 서명·수취인을 확인하고, 회사 금고(AgentVault)에서 한 건 금액만 받아 HSP로 지급한다.
 // A2A 메시지는 EIP-191 서명으로 보낸 쪽을 증명한다 (가짜 청구서로 수취인을 바꾸는 공격 방지).
 
-import { keccak256, recoverMessageAddress, stringToHex, type Hex } from "viem";
+import { type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { legFromPrepared, sameAddress, type HspGateway } from "@offchase/core";
+import { typedDataFacts, toRaw, sameAddress, type HspGateway } from "@offchase/core";
 import type { ViemVault, VaultEvent, VaultReason, VaultTx } from "@offchase/hashkey-vault";
 import { keySigner } from "../signer.js";
 
-/** 키 순서에 상관없이 같은 문자열 → 같은 해시 */
-export function canonical(o: unknown): string {
-  if (Array.isArray(o)) return `[${o.map(canonical).join(",")}]`;
-  if (o && typeof o === "object") {
-    return `{${Object.keys(o as Record<string, unknown>)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonical((o as Record<string, unknown>)[k])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(o);
-}
-
-export function termsHash(o: unknown): Hex {
-  return keccak256(stringToHex(canonical(o)));
-}
-
-export interface Signed<T> {
-  body: T;
-  signer: string;
-  signature: Hex;
-}
-
-async function sign<T>(key: Hex, body: T): Promise<Signed<T>> {
-  const acct = privateKeyToAccount(key);
-  return { body, signer: acct.address, signature: await acct.signMessage({ message: { raw: termsHash(body) } }) };
-}
-
-export async function verifySigned<T>(s: Signed<T>, expected: string): Promise<boolean> {
-  const who = await recoverMessageAddress({ message: { raw: termsHash(s.body) }, signature: s.signature });
-  return sameAddress(who, expected) && sameAddress(who, s.signer);
-}
+import type { Request } from "../offchain/records.js";
+import { sign, verifySigned, type Signed } from "../offchain/crypto.js";
+export { canonical, termsHash, verifySigned, type Signed } from "../offchain/crypto.js";
 
 export interface Quote {
   trade_id: string;
@@ -159,10 +131,12 @@ export class BuyerAgent {
    *   3. fundAgent: 금고가 이 한 건 금액만 Agent 키로 보낸다 (금고가 한도를 다시 강제)
    *   4. HSP prepare → 서명할 typed data의 받는 사람·금액이 청구서와 같은지 → 서명 → 제출
    */
-  async pay(inv: Signed<Invoice>): Promise<PayOutcome> {
+  async pay(inv: Signed<Invoice>, approved: Request): Promise<PayOutcome> {
     const i = inv.body;
     const pre: string[] = [];
     if (!(await verifySigned(inv, this.supplierAgent))) pre.push("INVOICE_NOT_FROM_SUPPLIER");
+    if (i.payment_id !== approved.paymentId || i.trade_id !== approved.tradeId || i.contract_id !== approved.contractId || i.contract_hash !== approved.contractHash ||
+        !sameAddress(i.pay_to,approved.payee) || toRaw(i.amount,6) !== approved.amountUnits) pre.push("INVOICE_MISMATCH");
     pre.push(...(await this.vault.check(i.pay_to, i.amount, i.payment_id)));
     if (pre.length) return { kind: "blocked", stage: "pre-check", reasons: pre };
 
@@ -176,11 +150,17 @@ export class BuyerAgent {
 
     try {
       const prepared = await this.hsp.preparePayment(i.flow_id, this.address);
-      const token = await this.hsp.tokenInfo(prepared.typed_data.domain.verifyingContract);
-      const leg = legFromPrepared(prepared, token ?? { symbol: prepared.typed_data.domain.verifyingContract, decimals: 0 });
+      const td = prepared.typed_data;
+      const facts = typedDataFacts(td);
       const mismatch: string[] = [];
-      if (!sameAddress(leg.to, i.pay_to)) mismatch.push("HSP_PAYEE_MISMATCH");
-      if (leg.amount !== i.amount) mismatch.push("HSP_AMOUNT_MISMATCH");
+      const schema = td.types.TransferWithAuthorization?.map(f => f.name + ":" + f.type).join(",");
+      if (td.primaryType !== "TransferWithAuthorization" || schema !== "from:address,to:address,value:uint256,validAfter:uint256,validBefore:uint256,nonce:bytes32") mismatch.push("HSP_UNBOUND_AUTHORIZATION");
+      if (!facts.to || !sameAddress(facts.to,approved.payee)) mismatch.push("HSP_PAYEE_MISMATCH");
+      if (!facts.from || !sameAddress(facts.from,this.address)) mismatch.push("HSP_PAYER_MISMATCH");
+      if (facts.value !== approved.amountUnits) mismatch.push("HSP_AMOUNT_MISMATCH");
+      if (!sameAddress(facts.token,approved.token)) mismatch.push("ASSET_MISMATCH");
+      if (facts.chainId !== approved.chainId) mismatch.push("CHAIN_MISMATCH");
+      if (prepared.payment_request_id !== i.payment_request_id || prepared.flow_id !== i.flow_id) mismatch.push("HSP_ORDER_MISMATCH");
       if (mismatch.length) return { kind: "blocked", stage: "pre-sign", reasons: mismatch, tx: fund };
       const signature = await keySigner(this.key).signTypedData(prepared.typed_data);
       const sub = await this.hsp.finalizeAndSubmit(prepared, signature);

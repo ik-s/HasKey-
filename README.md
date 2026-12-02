@@ -20,3 +20,7 @@ npm run dev
 4. `/operator`에서 **새로운 Agent 등록 및 권한 부여 → 정상 결제 실행**을 누릅니다. `PAY-001`은 차단, `PAY-002`는 Mock 정산 완료여야 합니다.
 
 타입 및 빌드 확인은 `npm run build`로 실행합니다.
+
+## HasKey? 문서 기반 결제 검증
+
+[오프체인 데모 실행, 독립 검증, Off-Chase 참고 범위 및 라이선스 확인](./OFFCHAIN.md)

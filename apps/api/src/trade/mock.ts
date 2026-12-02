@@ -6,11 +6,12 @@ import { privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { testUsdcAbi } from "@offchase/hashkey-vault";
 import { createVaultTestChain, TEST_KEYS } from "@offchase/hashkey-vault/testchain";
-import { MemoryHsp } from "../mock/hsp.js";
+import { MOCK_USDC, MemoryHsp } from "../mock/hsp.js";
 import { TradeEngine, type TradeConfig } from "./engine.js";
 
 export async function createMockChain(fund = "10000", settle: "fund" | "external" = "external") {
-  const c = await createVaultTestChain({ fund, company: "빈랩" });
+  const c = await createVaultTestChain({ fund, company: "커피의 신" });
+  await c.vault.as(c.accounts.admin).setGuardian(c.accounts.guardian);
   // external: HSP는 Sepolia USDC로 따로 정산 (목은 토큰을 옮기지 않음). fund: 금고와 같은 체인의 토큰으로
   if (settle === "external") return { ...c, hsp: new MemoryHsp() };
   const hsp = new MemoryHsp({ token: c.token, chainId: 31337, symbol: "USDC" });
@@ -33,6 +34,8 @@ export async function createMockTradeEngine(o: { stepDelayMs?: number; trade?: P
     vault: chain.vault,
     hsp: chain.hsp,
     buyerKeys: [TEST_KEYS.buyerAgent, TEST_KEYS.buyerAgent2],
+    policyKey: TEST_KEYS.admin, writerKey: ("0x" + "e2".repeat(32)) as Hex,
+    settlementToken: mode === "external" ? MOCK_USDC : chain.token,
     supplierKey: TEST_KEYS.supplierAgent,
     supplierPayee: chain.accounts.supplier,
     attackerWallet: chain.accounts.attacker,
