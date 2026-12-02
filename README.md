@@ -1,22 +1,16 @@
-# Off-Chase 2.0
+# HasKey?
 
-Agent 거래 권한 폐기와 결제 차단을 시연하는 Mock 프론트엔드입니다.
+AI Agent는 속을 수 있어도, 기업의 자금까지 속아서는 안 됩니다.
 
-## 로컬 실행
+커피의 신 구매 Agent가 PDF 청구서에서 만든 결제 제안을 양측 서명 계약 및 기업 승인 정책과 대조합니다. 차단·Guardian 동결·HSP 제출·실제 정산은 각각 확인합니다.
 
-```sh
-cd apps/web
-npm ci
-npm run dev
-```
+## 로컬 데모
 
-같은 브라우저의 별도 탭에서 [발표 화면](http://localhost:5173/)과 [조작 화면](http://localhost:5173/operator)을 엽니다.
+1. 저장소 루트에서 `pnpm install --frozen-lockfile`, `pnpm --filter @offchase/api start`를 실행합니다.
+2. 별도 터미널에서 `cd apps/web`, `npm ci`, `npm run dev`를 실행합니다.
+3. [운영자 화면](http://localhost:5173/operator)에서 계약 체결 → 수취인 불일치 PDF → 제안 생성 → 검증을 진행합니다. [발표 화면](http://localhost:5173/)에 같은 백엔드 결과가 표시됩니다.
+4. 사고의 판단 증거를 검토하고 문서를 격리합니다. 정상 PDF 준비 → Agent 교체 → 새 제안 생성 및 검증 → HSP 지급 순으로 재개합니다.
 
-## 테스트
+기본 실행은 로컬 AgentVault·EvidenceRegistry 및 Mock HSP입니다. 문서 기반 Agent는 시뮬레이션으로 동작합니다.
 
-1. `/operator`에서 **초기화 → Agent 권한 부여 및 협상 시작 → 키 탈취 정황 발생**으로 진행합니다.
-2. 발표 화면에서 **빈랩 → Agent 권한 관리 → 구매 Agent → 긴급 권한 폐기**를 실행합니다. `/operator`에서 **이전 결제 요청 실행 시도**를 누릅니다.
-3. **보안 사고 관리**에서 요청 1,000 USDC, 실제 지급 0 USDC를 확인하고 **피해 범위 확인 완료**를 누릅니다.
-4. `/operator`에서 **새로운 Agent 등록 및 권한 부여 → 정상 결제 실행**을 누릅니다. `PAY-001`은 차단, `PAY-002`는 Mock 정산 완료여야 합니다.
-
-타입 및 빌드 확인은 `npm run build`로 실행합니다.
+[독립 검증 CLI, 검증 범위, Off-Chase 참고 코드와 라이선스 확인](./OFFCHAIN.md) · [기존 금고 및 HSP 백엔드](./BACKEND.md)

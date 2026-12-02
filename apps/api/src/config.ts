@@ -18,9 +18,12 @@
 import { createPublicClient, createWalletClient, defineChain, http, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ViemVault } from "@offchase/hashkey-vault";
+import { ViemEvidence } from "@offchase/hashkey-vault/evidence";
+import { registryAdapter } from "./offchain/registry.js";
+import { address } from "./offchain/records.js";
 import { McpHspGateway } from "@offchase/hsp-adapter";
 import type { HspGateway } from "@offchase/core";
-import { MemoryHsp } from "./mock/hsp.js";
+import { MOCK_USDC, MemoryHsp } from "./mock/hsp.js";
 import { createMockTradeEngine } from "./trade/mock.js";
 import { TradeEngine, type TradeConfig } from "./trade/engine.js";
 import { createTradeHandler } from "./trade/server.js";
@@ -72,7 +75,7 @@ export async function createAppFromEnv(rawEnv: Env = process.env) {
     buyer2: need(env, "BUYER_AGENT_KEY_2") as Hex,
     supplier: need(env, "SUPPLIER_AGENT_KEY") as Hex,
   };
-  const signing = [keys.buyer1, keys.buyer2, ...(env.ADMIN_PRIVATE_KEY ? [env.ADMIN_PRIVATE_KEY as Hex] : [])];
+  const signing = [keys.buyer1, keys.buyer2, ...(env.GUARDIAN_PRIVATE_KEY ? [env.GUARDIAN_PRIVATE_KEY as Hex] : []), ...(env.ADMIN_PRIVATE_KEY ? [env.ADMIN_PRIVATE_KEY as Hex] : [])];
   const wallets = Object.fromEntries(signing.map((k) => {
     const account = privateKeyToAccount(k);
     return [account.address, createWalletClient({ chain, transport, account })];
@@ -85,26 +88,45 @@ export async function createAppFromEnv(rawEnv: Env = process.env) {
     ...(env.VAULT_FROM_BLOCK ? { fromBlock: BigInt(env.VAULT_FROM_BLOCK) } : {}),
   });
   const info = await vault.info();
+  const registrar = env.EVIDENCE_REGISTRAR_KEY ? privateKeyToAccount(env.EVIDENCE_REGISTRAR_KEY as Hex) : undefined;
+  const registry = env.EVIDENCE_REGISTRY_ADDRESS ? registryAdapter(new ViemEvidence({
+    address: address.parse(env.EVIDENCE_REGISTRY_ADDRESS) as Hex, publicClient,
+    wallet: registrar ? createWalletClient({chain,transport,account:registrar}) : undefined,
+    fromBlock: BigInt(env.EVIDENCE_REGISTRY_FROM_BLOCK ?? "0"),
+    explorerTx: explorer ? `${explorer}/tx/` : undefined
+  }),chainId) : undefined;
 
   const hspMode = (env.HSP_MODE ?? "mock") === "mcp" ? "mcp" : "mock";
+  const settlementChain = Number(env.HSP_CHAIN_ID ?? 11155111);
+  let settlementToken = MOCK_USDC;
   let hsp: HspGateway;
   if (hspMode === "mcp") {
     const g = new McpHspGateway({
       url: need(env, "HSP_MCP_URL"),
       merchantName: need(env, "HSP_MERCHANT_NAME"),
-      chainId: Number(env.HSP_CHAIN_ID ?? 11155111),
+      chainId: settlementChain,
       ...(env.HSP_COIN ? { coin: env.HSP_COIN } : {}),
     });
     await g.connect();
+    const token = (await g.chainTokens()).find(t => t.symbol === (env.HSP_COIN ?? "USDC") && t.protocol === "eip3009");
+    if (!token || token.symbol !== "USDC" || token.decimals !== 6 ||
+        env.HSP_TOKEN_ADDRESS?.toLowerCase() !== token.address.toLowerCase()) {
+      await g.close();
+      throw new Error("HSP chain config does not match the approved 6-decimal USDC token");
+    }
+    settlementToken = address.parse(token.address);
     hsp = g;
   } else {
     // HSP 없이: Sepolia HSP를 흉내 낸다 (토큰 이동 없음, 금고 승인·기록은 실제 HashKey Chain tx)
-    hsp = new MemoryHsp();
+    hsp = new MemoryHsp({chainId:settlementChain,token:settlementToken});
   }
 
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+  const stamp = crypto.randomUUID();
   const engine = new TradeEngine({
     vault,
+    policyKey: need(env,"POLICY_APPROVER_KEY") as Hex, writerKey: need(env,"EVIDENCE_WRITER_KEY") as Hex,
+    settlementToken, registry,
+    evidenceDir: env.EVIDENCE_DIR ?? ".haskey-evidence", vaultRpc:rpc, settlementRpc: env.HSP_READ_RPC,
     hsp,
     buyerKeys: [keys.buyer1, keys.buyer2],
     supplierKey: keys.supplier,

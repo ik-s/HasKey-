@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/vault.ts",
+    "./evidence": "./src/evidence.ts",
     "./testchain": "./src/vault-testchain.ts"
   },
   "scripts": {

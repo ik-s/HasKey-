@@ -18,6 +18,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { SECURITY_SCENARIOS, type AgentConnection, type SecurityScenario } from "@offchase/core";
 import { agentVaultAbi } from "@offchase/hashkey-vault";
+import { DocumentError, PDF_LIMIT } from "../offchain/documents.js";
+import { ZodError } from "zod";
 import { FlowError, type TradeEngine } from "./engine.js";
 
 export interface TradeServerDeps {
@@ -38,12 +40,19 @@ class HttpError extends Error {
   }
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  let body = "";
+async function readBytes(req: IncomingMessage,limit: number) {
+  const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of req) {
-    body += chunk;
-    if (body.length > 10_000) throw new HttpError(413, "TOO_LARGE", "body too large");
+    const bytes = Buffer.from(chunk);
+    size += bytes.length;
+    if (size > limit) throw new HttpError(413,"TOO_LARGE","요청 크기 한도를 초과했습니다.");
+    chunks.push(bytes);
   }
+  return Buffer.concat(chunks);
+}
+async function readJson(req: IncomingMessage,limit = 10000): Promise<Record<string, unknown>> {
+  const body = (await readBytes(req,limit)).toString("utf8");
   try {
     const v = body ? (JSON.parse(body) as unknown) : {};
     if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error();
@@ -54,7 +63,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
 }
 
 export function createTradeHandler(deps: TradeServerDeps) {
-  const cors = deps.corsOrigin ?? "*";
+  const cors = deps.corsOrigin ?? "http://localhost:5173";
   const { engine } = deps;
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": cors, "cache-control": "no-store" });
@@ -70,6 +79,11 @@ export function createTradeHandler(deps: TradeServerDeps) {
       const m = req.method ?? "GET";
       const is = (method: string, ...path: string[]) => m === method && p.length === path.length && path.every((x, i) => x === "*" || x === p[i]);
 
+      const origin = req.headers.origin;
+      if (origin && origin !== "http://" + req.headers.host && origin !== cors &&
+          !(cors === "http://localhost:5173" && origin === "http://127.0.0.1:5173")) {
+        return fail(res,403,"ORIGIN","허용되지 않은 브라우저 출처입니다.");
+      }
       if (m === "OPTIONS") {
         res.writeHead(204, { "access-control-allow-origin": cors, "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type" });
         return void res.end();
@@ -77,6 +91,29 @@ export function createTradeHandler(deps: TradeServerDeps) {
       if (is("GET", "health")) return json(res, 200, { ok: true });
       const scope = url.searchParams.get("scope") === "operator" ? "operator" : "workspace";
       if (is("GET", "api", "view")) return json(res, 200, await engine.view(scope));
+      if (is("POST","api","documents")) {
+        if ((req.headers["content-type"] ?? "").split(";")[0] !== "application/pdf") throw new HttpError(415,"TYPE","application/pdf 필요");
+        await engine.upload(await readBytes(req,PDF_LIMIT),url.searchParams.get("name") ?? "invoice.pdf");
+        return json(res,201,{ok:true});
+      }
+      if (is("POST","api","documents","sample","*")) {
+        if (p[3] !== "normal" && p[3] !== "mismatch") throw new HttpError(400,"BAD_SAMPLE","알 수 없는 테스트 문서");
+        await engine.upload(p[3],p[3] + ".pdf"); return json(res,201,{ok:true});
+      }
+      if (is("POST","api","documents","propose")) { await engine.propose(); return json(res,200,{ok:true}); }
+      if (is("POST","api","documents","decide")) { await engine.decide(); return json(res,200,{ok:true}); }
+      if (is("GET","api","documents","*")) {
+        const pdf = await engine.store.original(p[2]!);
+        res.writeHead(200,{"content-type":"application/pdf","content-disposition":"attachment; filename=invoice.pdf","cache-control":"no-store"});
+        res.end(pdf); return;
+      }
+      if (is("GET","api","bundles","*")) return json(res,200,await engine.store.load(p[2]!));
+      if (is("POST","api","verify")) {
+        const data = await readJson(req,3*1024*1024);
+        if (data.pdf !== undefined && typeof data.pdf !== "string") throw new HttpError(400,"BAD_PDF","PDF 인코딩 오류");
+        const pdf = typeof data.pdf === "string" ? Buffer.from(data.pdf,"base64") : undefined;
+        return json(res,200,await engine.verify(data.bundle,pdf));
+      }
       if (is("GET", "api", "evidence")) return json(res, 200, await engine.evidence());
       if (is("GET", "api", "config")) {
         const v = (await engine.view()).vault!;
@@ -127,6 +164,8 @@ export function createTradeHandler(deps: TradeServerDeps) {
       throw new HttpError(404, "NOT_FOUND", `${m} ${url.pathname}`);
     } catch (e) {
       if (e instanceof HttpError) return fail(res, e.status, e.code, e.message);
+      if (e instanceof DocumentError || e instanceof ZodError) return fail(res,422,"DOCUMENT_OR_POLICY",e.message);
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return fail(res,404,"NOT_FOUND","파일을 찾을 수 없습니다.");
       if (e instanceof FlowError) return fail(res, e.status, e.code, e.message, e.details);
       const name = (e as { errorName?: string }).errorName;
       if (name) return fail(res, 409, "CHAIN_REVERT", `contract reverted: ${name}`);

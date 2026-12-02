@@ -1,21 +1,14 @@
-// 키 탈취 방어 데모 엔진. 화면 흐름은 프론트 목(apps/web/src/securityMock.ts)과 같은 단계(0~9)를 따르고,
-// 각 단계가 실제 금고(AgentVault) 트랜잭션·HSP 결제로 일어난다.
-//
-//   start    관리자가 금고에 공급사를 허용 거래처로 넣고 외부 구매 Agent 키에 권한 G1 → 외부 계약 v1(양쪽 Agent 서명)
-//            → 공급 Agent가 HSP 주문과 서명된 청구서 PAY-001
-//   detect   공격자가 훔친 G1 키로 금고를 직접 호출해 자기 지갑으로 보내려 함 → 0원 이동, 같은 tx에서 자동 동결, 사고 생성
-//   report   (대신) 보안 담당자가 탈취 정황을 수동 신고
-//   revoke   관리자가 G1 폐기 (mock: 서버 관리자 키, live: MetaMask). 폐기 반영 실패도 재현 가능
-//   attempt  탈취 키로 PAY-001 재실행 → 금고가 거부, HSP 미호출, 실제 지급 0
-//   review   지급 여부 확인 완료
-//   replace  새 구매 Agent 키에 G2 → 같은 계약으로 PAY-002
-//   settle   G2 Agent: 금고 확인·승인 → HSP 서명·제출 → 공급 Agent가 확정 확인 → 금고에 HSP 결제 ID 기록
-//   retry    같은 PAY-002 재요청 → 금고 check에서 이미 처리된 결제(DUPLICATE_REF) → 추가 지급 없음
-//
-// 권한·잔액·증거는 저장하지 않고 화면을 만들 때마다 금고에서 읽는다.
-
 import { EventEmitter } from "node:events";
+import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
+import { fromRaw } from "@offchase/core";
+import { EvidenceStore } from "../offchain/store.js";
+import { PaymentCase, baseUnits } from "../offchain/workflow.js";
+import { Contract, Policy, type Bundle, type Trust } from "../offchain/records.js";
+import { sign } from "../offchain/crypto.js";
+import { analyze, DocumentError, samplePdf } from "../offchain/documents.js";
+import { chainReaders } from "../offchain/readers.js";
+import { verifyBundle, type RegistryAdapter } from "../offchain/verifier.js";
 import {
   COMPANIES,
   type AgentConnection,
@@ -34,7 +27,7 @@ import {
   type ViewScope,
 } from "@offchase/core";
 import { VAULT_REASON_LABELS, type MandateView, type ViemVault, type VaultReason, type VaultTx } from "@offchase/hashkey-vault";
-import { Attacker, BuyerAgent, blockedOf, SupplierAgent, termsHash, type Invoice, type Signed } from "./agents.js";
+import { BuyerAgent, SupplierAgent, termsHash, type Invoice, type Signed } from "./agents.js";
 
 export class FlowError extends Error {
   readonly status = 409;
@@ -61,7 +54,7 @@ export interface TradeConfig {
 }
 
 export const DEFAULT_TRADE: TradeConfig = {
-  item: "콜롬비아 수프리모",
+  item: "콜롬비아 수프리모 생두",
   qty: 100,
   unitPrice: "10",
   maxPerPayment: "1000",
@@ -77,6 +70,13 @@ export interface TradeEngineDeps {
   /** 구매 Agent 키 G1 (탈취되는 키), G2 (교체용) */
   buyerKeys: [Hex, Hex];
   supplierKey: Hex;
+  policyKey: Hex;
+  writerKey: Hex;
+  settlementToken: string;
+  evidenceDir?: string;
+  settlementRpc?: string;
+  vaultRpc?: string;
+  registry?: RegistryAdapter;
   /** 공급사 수취 주소 */
   supplierPayee: string;
   /** 공격자 지갑 */
@@ -86,7 +86,7 @@ export interface TradeEngineDeps {
   /** HSP 정산 방식. external이면 금고(HashKey Chain)는 승인·기록만, 돈은 HSP 체인(Sepolia)에서 */
   settle?: { mode: "fund" } | { mode: "external"; chainId: number; label: string; explorerTx?: string };
   /** mock: 체인을 처음부터 다시 (금고 새로 배포) */
-  resetChain?: () => Promise<{ vault: ViemVault; hsp: HspGateway }>;
+  resetChain?: () => Promise<{ vault: ViemVault; hsp: HspGateway; registry?: RegistryAdapter }>;
   stepDelayMs?: number;
   now?: () => Date;
   /** 체인 결제 참조 앞부분. 체인 기록은 지울 수 없어 live에서는 실행마다 다르게 */
@@ -110,6 +110,7 @@ interface PaymentRec {
   amount: string;
   payee: string;
   invoice?: Signed<Invoice>;
+  guard?: PaymentCase;
   state: SecurityPayment["state"];
   reasonCodes: string[];
   checkedPermission: string;
@@ -143,7 +144,7 @@ interface State {
   phase: number;
   company: Company;
   times: Record<number, string>;
-  contract?: { hash: Hex; at: string };
+  contract?: { hash: Hex; at: string; buyer: Signed<Contract>; supplier: Signed<Contract> };
   agents: AgentRec[];
   custom: Array<AgentConnection & { at: string; revokedAt?: string }>;
   payments: PaymentRec[];
@@ -156,17 +157,17 @@ interface State {
   busy?: boolean;
 }
 
-const STEPS: Array<[string, string, SecurityScenario[]]> = [
-  ["시작 대기", "외부 Agent 연동 및 정상 거래 시작을 누르세요.", ["start"]],
-  ["외부 Agent 연동", "외부 계약과 PAY-001이 이어서 표시됩니다.", []],
-  ["외부 계약 · 결제 요청 수신", "키 탈취 정황 발생을 누르면 탈취된 G1 키로 금고를 직접 호출합니다.", ["detect"]],
-  ["키 탈취 탐지 · 자동 동결", "보안 사고 상세의 대응 제안에서 G1 폐기 또는 키 교체(G1 폐기 + G2 발급)를 실행하세요 (MetaMask).", []],
-  ["긴급 권한 폐기 반영", "기존 결제 요청 실행 시도를 누르세요.", ["attempt"]],
-  ["서명 전 결제 차단", "사고 상세에서 PAY-001의 지급 여부 확인을 완료하세요.", []],
-  ["사고 경위 및 지급 여부 확인", "신규 Agent 연결을 누르세요.", ["replace"]],
-  ["신규 외부 Agent 연결", "PAY-002의 정상 결제를 진행하세요.", ["settle"]],
-  ["정상 결제 지급 중", "HSP 정산 결과를 확인하는 중입니다.", []],
-  ["HSP 정상 결제 및 정산 확인", "공급기업 화면에서 정산 증빙을 확인할 수 있습니다.", ["retry"]],
+const STEPS: Array<[string,string,SecurityScenario[]]> = [
+  ["시작 대기","Agent 등록 및 계약을 체결하세요.",["start"]],
+  ["계약 체결 중","양측 Agent의 서명을 확인하는 중입니다.",[]],
+  ["청구서 분석","문서를 등록하고 Agent 결제 제안을 검증하세요.",["detect"]],
+  ["결제 정책 위반","판단 증거를 검토하고 문서와 실행 컨텍스트를 격리하세요.",[]],
+  ["권한 변경","사고 기록을 검토하세요.",[]],
+  ["사고 검토","문서 격리 및 관리자 확인이 필요합니다.",[]],
+  ["거래 재개 준비","정상 PDF를 준비한 뒤 새 Agent에 권한을 부여하세요.",["replace"]],
+  ["정상 거래 검증","검증을 통과한 제안을 기존 HSP 경로로 지급하세요.",["settle"]],
+  ["HSP 처리 중","정산 증빙을 확인하고 있습니다.",[]],
+  ["지급 결과 확인","실제 자산 이동은 별도의 정산 증빙을 확인하세요.",["retry"]],
 ];
 
 const fresh = (): State => ({ phase: 0, company: "buyer", times: {}, agents: [], custom: [], payments: [], log: [], failRevocation: false });
@@ -175,14 +176,19 @@ export class TradeEngine {
   readonly events = new EventEmitter();
   private s: State = fresh();
   private vault: ViemVault;
+  private registry?: RegistryAdapter;
   private hsp: HspGateway;
   private readonly t: TradeConfig;
   private readonly now: () => Date;
   private queue: Promise<unknown> = Promise.resolve();
   private run_ = 0;
 
+  readonly store: EvidenceStore;
+  private recovery?: { bytes: Buffer; name: string };
   constructor(private readonly d: TradeEngineDeps) {
+    this.store = new EvidenceStore(d.evidenceDir);
     this.vault = d.vault;
+    this.registry = d.registry;
     this.hsp = d.hsp;
     this.t = { ...DEFAULT_TRADE, ...d.trade };
     this.now = d.now ?? (() => new Date());
@@ -195,14 +201,61 @@ export class TradeEngine {
     if (s === "reset") return this.serial(() => this.reset());
     return this.serial(async () => {
       const allowed = STEPS[this.s.phase]![2];
-      if (this.s.busy || !allowed.includes(s)) throw new FlowError("DEMO_ORDER", "현재 단계에서는 실행할 수 없습니다.");
+      if (this.s.company !== "buyer" || this.s.busy || !allowed.includes(s)) throw new FlowError("DEMO_ORDER", "현재 단계에서는 실행할 수 없습니다.");
       if (s === "start") await this.start();
       if (s === "detect") await this.detect();
-      if (s === "attempt") await this.attempt();
+
       if (s === "replace") await this.replace();
       if (s === "settle") await this.settle();
       if (s === "retry") await this.retry();
     });
+  }
+
+  get trust(): Trust {
+    const addr = (k: Hex) => privateKeyToAccount(k).address;
+    return {buyer:addr(this.d.buyerKeys[0]),supplier:addr(this.d.supplierKey),authority:addr(this.d.policyKey),
+      verifier:addr(this.d.writerKey),agents:{[AGENT_IDS[0]]:addr(this.d.buyerKeys[0]),[AGENT_IDS[1]]:addr(this.d.buyerKeys[1])},
+      vault:this.vault.address,vaultChain:this.d.info.chainId};
+  }
+
+  private current() {
+    const p = this.s.payments.at(-1);
+    if (!p?.guard || !p.invoice || this.s.company !== "buyer") throw new DocumentError("구매기업 계약과 청구서가 필요합니다.");
+    return {p,guard:p.guard,invoice:p.invoice};
+  }
+  upload(bytes: Buffer | "normal" | "mismatch", name: string) {
+    return this.serial(async () => {
+      if (![2,6,7].includes(this.s.phase)) throw new DocumentError("현재 문서 등록 단계가 아닙니다.");
+      const {guard} = this.current();
+      const c = guard.contract.body;
+      const pdf = typeof bytes === "string" ? samplePdf(bytes === "normal" ? c.payee : this.d.attackerWallet,c.amountUnits) : bytes;
+      const excluded = this.s.payments.flatMap(p => p.guard?.documents.filter(d => d.quarantined).map(d => d.document.sha256) ?? []);
+      if (this.s.phase === 6) {
+        const doc = await analyze(pdf,name,TRADE_ID);
+        if (excluded.includes(doc.document.sha256)) throw new DocumentError("격리된 원본은 재사용할 수 없습니다.");
+        this.recovery = {bytes:pdf,name};
+        this.log("recovery-pdf","복구용 청구서 준비",name,ADMIN,"contract",CONTRACT_ID,"blue",true);
+      } else await guard.upload(pdf,name,excluded);
+      this.changed();
+    });
+  }
+  propose() {
+    return this.serial(async () => {
+      if (![2,7].includes(this.s.phase)) throw new DocumentError("현재 제안 생성 단계가 아닙니다.");
+      const {p,guard} = this.current();
+      await guard.propose(this.d.buyerKeys[p.agentIndex]);
+      this.changed();
+    });
+  }
+  decide() { return this.serial(() => this.detect()); }
+  async verify(input: unknown,pdf?: Buffer) {
+    const readers = chainReaders(this.d.vaultRpc,this.d.settlementRpc);
+    return verifyBundle(input,this.trust,{...readers,registry:this.registry,freeze:async b => {
+      if (readers.freeze) return readers.freeze(b);
+      const events = await this.vault.events();
+      return events.some(e => e.name === "MandateFrozen" && e.tx_hash === b.payload.execution.freezeTx &&
+        e.mandate_id === b.payload.policy.body.mandate && e.reason === b.payload.decision.body.reasons.join(","));
+    }},pdf);
   }
 
   setWorkspace(company: Company): Promise<void> {
@@ -247,8 +300,8 @@ export class TradeEngine {
       }
       const at = this.iso();
       this.s.incident = { detectedAt: at, reporter: REPORTER, trigger: undefined, payments: ["PAY-001"] };
-      this.payment("PAY-001")!.history.push(this.act("hold", "관련 사고로 보류", "G1 키 탈취 정황 신고 · 사고 INC-2026-001", GUARD, "amber"));
-      this.log("report", "Agent 인증 키 탈취 정황 신고", "보안 담당자 신고 · G1 결제 권한 확인 필요", REPORTER, "agent", AGENT_IDS[0], "amber", true);
+      this.payment("PAY-001")!.history.push(this.act("hold", "관련 사고로 보류", "G1 문서 기반 요청 의심 신고 · 사고 INC-2026-001", GUARD, "amber"));
+      this.log("report", "의심스러운 결제 요청 신고", "보안 담당자 신고 · G1 결제 권한 확인 필요", REPORTER, "agent", AGENT_IDS[0], "amber", true);
       this.advance(this.agentRec(0)?.revokedAt ? 4 : 3);
     });
   }
@@ -337,13 +390,13 @@ export class TradeEngine {
 
   review(incidentId: string): Promise<void> {
     return this.serial(async () => {
-      if (this.s.company !== "buyer" || incidentId !== INCIDENT_ID || this.s.phase !== 5 || this.s.busy) {
+      if (this.s.company !== "buyer" || incidentId !== INCIDENT_ID || ![3,4,5].includes(this.s.phase) || this.s.busy) {
         throw new FlowError("NO_INCIDENT", "현재 확인할 수 있는 사고가 없습니다.");
       }
       const inc = this.s.incident!;
-      const moved = inc.payments.map((id) => Number(this.payment(id)?.moved ?? 0)).reduce((a, b) => a + b, 0);
+      for (const id of inc.payments) this.payment(id)?.guard?.quarantine();
       inc.reviewedAt = this.iso();
-      this.log("movement", "조사 대상 지급 여부 확인", `탈취 키 관련 요청 ${inc.payments.length}건 · 확인된 실제 지급 ${moved} USDC (금고 이벤트 기준)`, REPORTER, "payment", "PAY-001", "green", true);
+      this.log("review","사고 검토 및 격리","관리자가 원본 문서와 실행 컨텍스트를 격리했습니다.",ADMIN,"payment",inc.payments[0]!,"amber",true);
       this.advance(6);
     });
   }
@@ -369,8 +422,10 @@ export class TradeEngine {
     if (this.d.resetChain) {
       const r = await this.d.resetChain();
       this.vault = r.vault;
+      this.registry = r.registry;
       this.hsp = r.hsp;
     }
+    this.recovery = undefined;
     this.run_ += 1;
     this.s = fresh();
     this.changed();
@@ -390,131 +445,86 @@ export class TradeEngine {
       // 외부에서 체결된 계약 v1 (양쪽 Agent 서명으로 해시 고정)
       const supplier = this.supplier();
       const buyer = this.buyer(0);
-      const terms = { contract_id: CONTRACT_ID, trade_id: TRADE_ID, buyer: COMPANIES.buyer, supplier: COMPANIES.supplier, item: t.item, qty: t.qty, unit_price: t.unitPrice, amount, asset: "USDC", pay_to: this.d.supplierPayee };
-      const [bs, ss] = await Promise.all([buyer.signContract(terms), supplier.signContract(terms)]);
-      void bs;
-      void ss;
-      this.s.contract = { hash: termsHash(terms), at: this.iso() };
+      const terms = Contract.parse({contractId:CONTRACT_ID,tradeId:TRADE_ID,version:1,buyer:COMPANIES.buyer,supplier:COMPANIES.supplier,
+        item:t.item,quantity:t.qty,unitUnits:baseUnits(t.unitPrice),amountUnits:baseUnits(amount),payee:this.d.supplierPayee,
+        asset:"USDC",token:this.d.settlementToken,chainId:this.ext()?.chainId ?? this.d.info.chainId});
+      const [bs,ss] = await Promise.all([buyer.signContract(terms),supplier.signContract(terms)]);
+      this.s.contract = { hash:termsHash(terms),at:this.iso(),buyer:bs,supplier:ss };
       await this.newInvoice("PAY-001", 0, amount);
       this.log("request", "결제 요청 수신", `PAY-001 · 외부에서 체결된 계약 v1 · ${amount} USDC · 공급 Agent 서명 청구서`, GUARD, "payment", "PAY-001", "blue", true);
       this.advance(2);
+    } catch (error) {
+      this.advance(0);
+      throw error;
     } finally {
       this.s.busy = false;
+      this.changed();
     }
   }
 
-  /** 탈취된 G1 키로 금고 직접 호출 → 금고가 0원 처리하고 같은 tx에서 동결 → 사고 */
   private async detect() {
-    const t = this.t;
-    const a = this.agentRec(0)!;
-    const rec = this.addPayment({ id: "ATK-001", agentIndex: 0, attack: true, amount: t.attackAmount, payee: this.d.attackerWallet });
-    rec.history.push(this.act("attack", "탈취된 키로 금고 직접 호출", `공격자가 G1 키로 ${t.attackAmount} USDC를 자기 지갑 ${short(this.d.attackerWallet)}으로 보내려 함 · Agent 프로그램 우회`, "공격자", "amber"));
-    this.s.busy = true;
+    if (![2,7].includes(this.s.phase)) throw new DocumentError("현재 검증 단계가 아닙니다.");
+    const {p,guard} = this.current();
+    const decision = await guard.decide(this.vault,this.trust,this.d.info.hspMode === "mock" ? "mock" : "live");
+    p.checkedAt = this.iso();
+    p.contractCheck = decision.result;
+    p.reasonCodes = decision.reasons;
+    p.payee = guard.request!.body.payee;
+    p.amount = fromRaw(guard.request!.body.amountUnits,6);
+    p.history.push(this.act("decision","독립 계약 조건 검증",decision.reasons.join(", ") || "승인",GUARD, decision.result === "APPROVE" ? "green" : "red"));
+    if (decision.result === "APPROVE") { this.advance(7); return; }
+    p.state = "blocked";
+    p.signed = "HSP 서명 없음"; p.submitted = "HSP 미제출"; p.evidence = "오프체인 거부 · 지급 증빙 없음";
+    this.s.incident = {detectedAt:this.iso(),reporter:GUARD,payments:[p.id]};
+    this.log("reject","결제 정책 위반",decision.reasons.join(", "),GUARD,"payment",p.id,"red",true);
+    this.advance(3);
+    if (!decision.snapshot.available || !decision.snapshot.active || !decision.reasons.some(x => ["PAYEE_MISMATCH","AMOUNT_MISMATCH","ASSET_MISMATCH","CHAIN_MISMATCH","LIMIT_EXCEEDED"].includes(x))) return;
+    let update: Partial<Bundle["payload"]["execution"]>;
+    let attempted = false;
+    try {
+      const [info,m] = await Promise.all([this.vault.info(),this.vault.mandate()]);
+      if (!m || m.id !== guard.policy.body.mandate || !this.vault.hasKey(info.guardian)) throw new Error("Guardian 또는 대상 권한을 확인할 수 없습니다.");
+      attempted = true;
+      const tx = await this.vault.as(info.guardian).freeze(decision.reasons.join(","));
+      const confirmed = tx.events.some(e => e.name === "MandateFrozen" && e.mandate_id === m.id) && (await this.vault.mandate(m.id))?.status === "FROZEN";
+      update = {freeze:confirmed ? "confirmed" : "unconfirmed",freezeTx:tx.tx_hash,mandateStatus:confirmed ? "FROZEN" : "unconfirmed"};
+      p.txs.push({...this.txl(tx),label:"Guardian 동결 요청"});
+    } catch { update = {freeze:attempted ? "unconfirmed" : "failed",mandateStatus:"unconfirmed"}; }
+    await guard.follow(update);
+    this.log("freeze","Guardian 동결 결과",update.freeze!,VAULT,"agent",AGENT_IDS[p.agentIndex],"amber",true,p.txs.at(-1));
     this.changed();
-    try {
-      const tx = await new Attacker(this.vault, a.address, this.d.attackerWallet).drain(t.attackAmount, this.ref("ATK-001"));
-      const b = blockedOf(tx);
-      const link = this.txl(tx);
-      rec.txs.push({ ...link, label: "금고 차단 기록" });
-      rec.signed = "공격자가 탈취 키로 직접 서명";
-      rec.submitted = "금고에 직접 제출 → 거부";
-      rec.hsp = "미호출";
-      rec.checkedAt = this.iso();
-      if (!b) {
-        rec.state = "failed";
-        rec.evidence = "예상과 다름: 금고가 막지 못했습니다. 금고 이벤트를 확인하세요.";
-        this.changed();
-        return;
-      }
-      rec.state = "blocked";
-      rec.moved = "0";
-      rec.reasonCodes = b.reasons;
-      rec.checkedPermission = `G1 · ${b.frozen ? "이 요청으로 자동 동결" : "이미 비활성"}`;
-      rec.evidence = `금고 Blocked 이벤트 · ${labels(b.reasons)} · 실제 지급 0 USDC`;
-      rec.history.push(this.act("blocked", "금고가 0원 처리 · 권한 자동 동결", labels(b.reasons), VAULT, "red", link));
-      this.s.incident = { detectedAt: this.iso(), reporter: `${VAULT} (자동 탐지)`, trigger: { tx: link, reasons: b.reasons, by: "tripwire" }, payments: ["ATK-001", "PAY-001"] };
-      this.payment("PAY-001")!.history.push(this.act("hold", "관련 사고로 보류", "G1 키 탈취 탐지 · 사고 INC-2026-001", GUARD, "amber"));
-      this.log("detect", "Agent 키 탈취 자동 탐지 · 권한 동결", `탈취 키가 허용되지 않은 지갑으로 ${t.attackAmount} USDC 요청 · 금고가 같은 tx에서 0원 처리하고 G1 동결`, VAULT, "payment", "ATK-001", "red", true, link);
-      this.advance(this.agentRec(0)?.revokedAt ? 4 : 3);
-    } finally {
-      this.s.busy = false;
-    }
-  }
-
-  /** 탈취 키로 기존 PAY-001 재실행 → 금고 거부 */
-  private async attempt() {
-    const a = this.agentRec(0)!;
-    const p = this.payment("PAY-001")!;
-    p.state = "checking";
-    this.s.busy = true;
-    this.log("check", "기존 결제 요청 최신 권한 검사", "PAY-001을 G1 키로 다시 실행하는 요청 · 금고에서 G1 조회", GUARD, "payment", "PAY-001", "blue", true);
-    try {
-      await this.pause();
-      const ext = this.ext();
-      let tx: VaultTx | undefined;
-      let reasons: string[];
-      try {
-        tx = await new Attacker(this.vault, a.address, this.d.attackerWallet).replay(p.payee, p.amount, this.ref("PAY-001"), ext?.chainId);
-        const b = blockedOf(tx);
-        if (!b) {
-          p.txs.push({ ...this.txl(tx), label: "금고 기록" });
-          p.state = "failed";
-          p.evidence = "예상과 다름: 금고가 막지 못했습니다.";
-          this.changed();
-          return;
-        }
-        reasons = b.reasons;
-      } catch (e) {
-        // 키를 교체해 G1이 더는 현재 권한의 키가 아니면 금고가 호출 자체를 거부한다 (상태 변화·이벤트 없음)
-        if ((e as { errorName?: string }).errorName !== "NotAgent") throw e;
-        reasons = ["NOT_CURRENT_AGENT"];
-      }
-      const link = tx ? this.txl(tx) : undefined;
-      if (link) p.txs.push({ ...link, label: "금고 차단 기록" });
-      p.checkedAt = this.iso();
-      p.checkedPermission = "G1 · 폐기됨";
-      p.contractCheck = "계약 v1 유효 · 권한 검사에서 중단";
-      p.state = "blocked";
-      p.moved = "0";
-      p.reasonCodes = reasons;
-      p.signed = "HSP 서명 없음";
-      p.submitted = "HSP 미제출";
-      p.hsp = "미호출";
-      p.evidence = link
-        ? `금고 Blocked 이벤트 · ${labels(reasons)} · HSP 서명·제출 없음 · 실제 지급 0 USDC`
-        : `금고가 G1 키의 호출 자체를 거부 (revert NotAgent, 체인 상태 변화 없음) · HSP 서명·제출 없음 · 실제 지급 0 USDC`;
-      p.history.push(this.act("blocked", "권한 검사 · 결제 차단", `G1 폐기 확인 · ${labels(reasons)} · HSP 미제출`, VAULT, "red", link));
-      this.log("blocked", "신규 결제 서명 차단", "G1 폐기 · 금고 거부 · HSP 미제출 · 실제 지급 0 USDC", VAULT, "payment", "PAY-001", "red", true, link);
-      this.advance(5);
-    } finally {
-      this.s.busy = false;
-    }
   }
 
   private async replace() {
+    if (!this.recovery || !this.s.incident?.reviewedAt || this.payment("PAY-002")) throw new DocumentError("관리자 검토와 새 복구용 PDF가 필요합니다.");
     if (!this.s.agents[1]) {
       // 키 교체(rotate)로 G2를 이미 받았으면 건너뛴다
       const a1 = await this.ensureGrant(1);
       this.log("connection-2", "신규 외부 Agent 연결", `별도 외부 Agent 키 ${short(a1.address)} 연동`, "커피의 신 개발자", "agent", AGENT_IDS[1], "blue", false);
       this.log("grant-2", "결제 권한 G2 등록", `이전 G1 키는 금고에서 영구 거부 · 허용 상대방 ${COMPANIES.supplier}`, ADMIN, "agent", AGENT_IDS[1], "blue", false, a1.grantTx);
     }
-    const amount = this.payment("PAY-001")!.amount;
-    await this.newInvoice("PAY-002", 1, amount);
+    const amount = this.payment("PAY-001")!.invoice!.body.amount;
+    const p = await this.newInvoice("PAY-002", 1, amount);
+    await p.guard!.upload(this.recovery.bytes,this.recovery.name,[]);
+    this.recovery = undefined;
     this.advance(7);
   }
 
   private async settle() {
-    const p = this.payment("PAY-002")!;
+    const {p,guard,invoice} = this.current();
+    if (p.state !== "pending" || guard.latest?.payload.decision.body.result !== "APPROVE") throw new DocumentError("승인된 미지급 제안이 필요합니다.");
+    const fresh = await guard.assessment(this.vault,this.trust);
+    if (fresh.result !== "APPROVE") throw new DocumentError(fresh.reasons.join(", "));
     p.state = "checking";
     this.s.busy = true;
     this.changed();
     try {
       await this.pause();
-      const out = await this.buyer(1).pay(p.invoice!);
+      const out = await this.buyer(p.agentIndex).pay(invoice,guard.request!.body,guard.policy.body.mandate);
       p.checkedAt = this.iso();
       if (out.kind === "blocked") {
         p.state = "blocked";
-        p.moved = "0";
+        await guard.follow({hspCalled:out.stage === "pre-sign",reasons:out.reasons,settlement:"unsubmitted"});
         p.reasonCodes = out.reasons;
         if (out.tx) p.txs.push({ ...this.txl(out.tx), label: "금고 기록" });
         p.history.push(this.act("blocked", "결제 차단", labels(out.reasons), GUARD, "red"));
@@ -524,6 +534,8 @@ export class TradeEngine {
       if (out.kind === "failed") {
         p.state = "failed";
         p.reasonCodes = [out.error];
+        p.signed = "HSP 서명 확인 불가"; p.submitted = "HSP 제출 확인 불가";
+        await guard.follow({hspCalled:true,reasons:["HSP_ERROR"],hspSigned:"unknown",hspSubmitted:"unknown",settlement:"unconfirmed"});
         if (out.fund_tx) p.txs.push({ ...this.txl(out.fund_tx), label: "금고 승인" });
         p.history.push(this.act("failed", "HSP 결제 실패", out.error, "HSP", "amber"));
         this.changed();
@@ -533,17 +545,18 @@ export class TradeEngine {
       const fund = this.txl(out.fund_tx);
       p.txs.push({ ...fund, label: ext ? `금고 결제 승인 (${ext.label}에서 HSP 정산)` : "금고 → Agent 한 건 지급" });
       p.state = "submitted";
-      p.checkedPermission = "G2 · 유효";
+      p.checkedPermission = "G" + (p.agentIndex+1) + " · 유효";
       p.contractCheck = "계약 v1 · 상대방, 토큰 및 금액 일치 · 청구서 서명 확인";
-      p.signed = "HSP 결제 서명 (G2 Agent 키)";
+      p.signed = "HSP 결제 서명";
       p.submitted = "HSP 제출";
       p.hsp = out.hsp_status;
       p.hspPaymentId = out.payment_request_id;
       p.history.push(
-        this.act("pass", "최신 권한과 계약 조건 검사 통과", "G2 유효 · 계약 v1 · 금고 check 통과", GUARD, "blue"),
+        this.act("pass", "최신 권한과 계약 조건 검사 통과", "Agent 유효 · 계약 v1 · 금고 check 통과", GUARD, "blue"),
         this.act("approve", "금고 결제 승인·기록", ext ? `${p.amount} USDC 한 건 승인 · ${ext.label}에서 정산` : `${p.amount} USDC를 Agent 키로 한 건만 지급`, VAULT, "blue", fund),
-        this.act("submit", "HSP 결제 서명·제출", `PAY-002 · ${p.amount} USDC → ${COMPANIES.supplier}`, `HSP${this.d.info.hspMode === "mock" ? " (Mock)" : ""}`, "blue"),
+        this.act("submit", "HSP 결제 서명·제출", `${p.id} · ${p.amount} USDC → ${COMPANIES.supplier}`, `HSP${this.d.info.hspMode === "mock" ? " (Mock)" : ""}`, "blue"),
       );
+      await guard.follow({hspCalled:true,hspSigned:"yes",hspSubmitted:"yes",settlement:"unconfirmed",hspId:out.payment_request_id});
       this.advance(8);
       await this.confirm(p);
     } finally {
@@ -556,7 +569,9 @@ export class TradeEngine {
     await this.pause();
     const q = await this.supplier().confirm(p.invoice!.body);
     p.hsp = q.hsp_status;
+    if (q.flow_id !== p.invoice!.body.flow_id || q.payment_request_id !== p.invoice!.body.payment_request_id) throw new FlowError("HSP_ORDER_MISMATCH","정산 응답의 주문이 일치하지 않습니다.");
     if (q.status === "FAILED") {
+      await p.guard!.follow({reasons:[q.status_reason ?? q.hsp_status],settlement:"unconfirmed"});
       p.state = "failed";
       p.reasonCodes = [q.status_reason ?? q.hsp_status];
       this.changed();
@@ -566,26 +581,36 @@ export class TradeEngine {
       this.changed();
       return;
     }
-    if (q.tx_hash) p.hspTx = q.tx_hash;
+    const mockHsp = this.d.info.hspMode === "mock";
+    if (!mockHsp && q.tx_hash) p.hspTx = q.tx_hash;
+    if (!mockHsp) {
+      const reader = chainReaders(undefined,this.d.settlementRpc).transfer;
+      const proof = structuredClone(p.guard!.latest!);
+      proof.payload.execution = {...proof.payload.execution,settlementTx:q.tx_hash ?? null,actualUnits:proof.payload.request.body.amountUnits};
+      if (!reader || !await reader(proof).catch(() => false)) {
+        p.evidence = "HSP 완료 보고 · 수취인, 금액 및 토큰의 정산 증빙 미확인";
+        this.changed(); return;
+      }
+    }
     const c = this.txl(await this.buyer(p.agentIndex).confirm(p.invoice!.body.payment_id, p.hspPaymentId ?? p.invoice!.body.payment_request_id, q.tx_hash));
     p.txs.push({ ...c, label: "HSP 정산 기록" });
     p.state = "settled";
     p.reference = p.hspPaymentId ?? p.invoice!.body.payment_request_id;
-    const mockHsp = this.d.info.hspMode === "mock";
     // HSP 목이면 실제로 옮겨진 돈은 없다. 확인된 실제 지급 0, 시나리오 정산액은 따로
     p.moved = mockHsp ? "0" : p.amount;
     p.evidence = mockHsp
       ? `금고 승인·HSP 결제 ID 기록(체인) · HSP 정산은 Mock · 실제 지급 0 USDC`
       : `금고 승인 · HSP ${q.hsp_status} · ${p.amount} USDC 수취 확인 · 금고에 HSP 결제 ID 기록`;
     p.history.push(this.act("settle", "공급 Agent 정산 확인", `HSP ${q.hsp_status} · ${p.amount} USDC 수취 확인 · 금고에 HSP 결제 ID 기록`, COMPANIES.supplier, "green", c));
+    await p.guard!.follow({settlement:mockHsp ? "mock" : "confirmed",actualUnits:baseUnits(p.moved),settlementTx:p.hspTx ?? null});
     this.advance(9);
   }
 
   /** 같은 PAY-002 재요청 → 정상 Agent는 금고 check에서 멈춤 (이미 처리된 결제) */
   private async retry() {
-    const p = this.payment("PAY-002")!;
-    const out = await this.buyer(1).pay(p.invoice!);
-    if (out.kind !== "blocked") throw new FlowError("UNEXPECTED", "중복 결제가 거절되지 않았습니다.");
+    const {p,guard} = this.current();
+    const out = await guard.assessment(this.vault,this.trust);
+    if (!out.reasons.includes("DUPLICATE_PAYMENT")) throw new FlowError("UNEXPECTED", "중복 결제가 거절되지 않았습니다.");
     this.s.rejectedAt = this.iso();
     p.history.push(this.act("duplicate", "중복 결제 요청 거절", `${labels(out.reasons)} · 기존 정산 결과 반환 · 추가 지급 없음`, GUARD, "amber"));
     this.changed();
@@ -644,7 +669,14 @@ export class TradeEngine {
 
   private async newInvoice(id: string, agentIndex: 0 | 1, amount: string) {
     const inv = await this.supplier().invoice({ payment_id: this.ref(id), trade_id: TRADE_ID, contract_id: CONTRACT_ID, contract_hash: this.s.contract!.hash, amount, memo: this.t.item });
+    const m = await this.vault.mandate();
+    if (!m || m.agent.toLowerCase() !== this.buyer(agentIndex).address.toLowerCase()) throw new DocumentError("승인된 Agent 권한이 필요합니다.");
+    const c = this.s.contract!;
+    const policy = Policy.parse({contractHash:c.hash,agentId:AGENT_IDS[agentIndex],agent:m.agent,allowedSupplier:COMPANIES.supplier,
+      payee:c.buyer.body.payee,maxUnits:baseUnits(m.max_per_payment),mandate:m.id,expiresAt:m.expires_at,version:1,
+      block:(await this.vault.head()).block,vault:this.vault.address,vaultChain:this.d.info.chainId});
     const rec = this.addPayment({ id, agentIndex, attack: false, amount, payee: inv.body.pay_to });
+    rec.guard = new PaymentCase(c.buyer,c.supplier,await sign(this.d.policyKey,policy),inv.body.payment_id,this.store,this.d.writerKey,this.registry);
     rec.invoice = inv;
     rec.history.push(this.act(`${id}-receive`, "결제 요청 수신", `외부 Agent · G${agentIndex + 1} · 계약 v1 참조 · 공급 Agent 서명 청구서 · HSP 주문 ${inv.body.flow_id}`, GUARD, "blue"));
     return rec;
@@ -694,7 +726,7 @@ export class TradeEngine {
     const [title, next, available] = STEPS[s.phase]!;
     const demo =
       scope === "operator"
-        ? { step: Math.min(8, s.phase), title, next, available: s.busy ? [] : available, failRevocation: s.failRevocation, duplicateRejected: !!s.rejectedAt }
+        ? { step: s.phase, title, next, available: s.busy ? [] : available, failRevocation: s.failRevocation, duplicateRejected: !!s.rejectedAt }
         : { step: 0, title: "", next: "", available: [], failRevocation: false, duplicateRejected: false };
 
     // Agent
@@ -711,10 +743,10 @@ export class TradeEngine {
         if (a.index === 0 && s.incident?.trigger) history.push({ id: "freeze", title: "탈취 키 자동 동결", description: labels(s.incident.trigger.reasons), tone: "amber", time: s.incident.detectedAt, actor: VAULT, tx: s.incident.trigger.tx });
         history.sort((x, y) => x.time.localeCompare(y.time));
         const status: Label =
-          st === "REVOKED" || a.revokedAt ? { text: "폐기됨", tone: "red" } : st === "FROZEN" ? { text: "동결 · 탈취 의심", tone: "amber" } : expired ? { text: "만료", tone: "neutral" } : { text: "유효", tone: "green" };
+          st === "REVOKED" || a.revokedAt ? { text: "폐기됨", tone: "red" } : st === "FROZEN" ? { text: "동결", tone: "amber" } : expired ? { text: "만료", tone: "neutral" } : { text: "유효", tone: "green" };
         const ag: SecurityAgent = {
           id, company: "buyer", name: AGENT_NAMES[a.index], duty: "외부 결제 요청", identifier: id, method: "API", connected: true, version: ver,
-          status, active: !a.revokedAt && st !== "REVOKED", limit: Number(t.maxPerPayment), token: "USDC", counterparty: COMPANIES.supplier,
+          status, active: !a.revokedAt && st === "ACTIVE" && !expired, limit: Number(t.maxPerPayment), token: "USDC", counterparty: COMPANIES.supplier,
           expires: m ? new Date(m.expires_at * 1000).toISOString() : "", lastActivity: history.at(-1)?.time ?? a.connectedAt, history, address: a.address,
         };
         if (s.revocation?.id === id) ag.revokeState = s.revocation.status;
@@ -763,10 +795,10 @@ export class TradeEngine {
         }
         if (p.attack) row.attack = true;
         if (p.reference) row.reference = p.reference;
-        if (p.state === "settled") row.scenarioAmount = Number(p.amount);
+        if (p.state === "settled") row.scenarioAmount = 1000;
         if (p.hspTx) row.hspTx = ext?.explorerTx ? { hash: p.hspTx, url: ext.explorerTx + p.hspTx } : { hash: p.hspTx };
         if (buyerView && s.incident?.payments.includes(p.id)) row.incidentId = INCIDENT_ID;
-        if (!buyerView && p.state === "blocked") row.evidence = "관련 결제의 HSP 제출 및 대금 수취 없음";
+        if (!buyerView && p.state === "blocked") row.evidence = "HSP 제출 전 차단";
         if (s.rejectedAt && p.id === "PAY-002" && !buyerView) row.history = [];
         return row;
       });
@@ -778,8 +810,8 @@ export class TradeEngine {
       const a0 = s.agents[0];
       const known = new Set(payments.map((p) => p.id));
       incident = {
-        id: INCIDENT_ID, agentId: AGENT_IDS[0],
-        type: inc.trigger ? "Agent 키 탈취 · 금고 자동 탐지" : "Agent 인증 키 탈취 의심",
+        id: INCIDENT_ID, agentId: AGENT_IDS[this.payment(inc.payments[0]!)?.agentIndex ?? 0],
+        type: "결제 정책 위반 · 프롬프트 인젝션 의심",
         reporter: inc.reporter,
         status: inc.reviewedAt ? { text: "검토 완료", tone: "green" } : s.phase >= 5 ? { text: "지급 여부 확인 필요", tone: "amber" } : s.phase >= 4 ? { text: "권한 폐기 반영 완료", tone: "amber" } : { text: "대응 필요", tone: "red" },
         detectedAt: inc.detectedAt,
@@ -821,59 +853,14 @@ export class TradeEngine {
     if (s.contract && s.phase >= 2) {
       view.trade.contract = { id: CONTRACT_ID, version: "v1", status: { text: "유효", tone: "green" }, registration: `외부 계약 · 양쪽 Agent 서명 · ${short(s.contract.hash)}`, registeredAt: s.contract.at, hash: s.contract.hash };
     }
+    if (buyerView) view.documents = Object.fromEntries(s.payments.filter(p => p.guard).map(p => [p.id,p.guard!.view()]));
     if (incident) view.incident = incident;
     return view;
   }
 
   /** 사고 대응 제안. 차단 사유(금고 Blocked 이벤트)에 따라 규칙으로 만든다 */
   private recommend(): IncidentRecommendation[] {
-    const s = this.s;
-    const inc = s.incident!;
-    const reasons = inc.trigger?.reasons ?? [];
-    const g1Revoked = !!s.agents[0]?.revokedAt;
-    const g2 = !!s.agents[1];
-    const atk = this.payment("ATK-001");
-    const out: IncidentRecommendation[] = [
-      {
-        id: "rotate", action: "rotate", done: g1Revoked && g2,
-        title: "G1 폐기 + 새 키 G2 발급",
-        description: "관리자 승인 한 번으로 끝난다. 금고의 grant가 새 키에 권한을 주면서 G1을 같은 트랜잭션에서 폐기한다.",
-      },
-      {
-        id: "revoke", action: "revoke", done: g1Revoked,
-        title: "G1만 먼저 폐기",
-        description: "새 키 준비 전에 탈취 키부터 영구히 막는다. 동결은 관리자가 풀 수 있지만 폐기는 되돌릴 수 없다.",
-      },
-      {
-        id: "hold", action: "replace", done: !!this.payment("PAY-002"),
-        title: "PAY-001 보류 유지, 새 키로 재발행",
-        description: "G1 서명으로는 지급되지 않는다. 계약 v1은 그대로 두고 공급 Agent가 새 키 앞으로 PAY-002를 다시 발행한다.",
-      },
-      {
-        id: "review", action: "review", done: !!inc.reviewedAt,
-        title: "실제 지급 여부 확인",
-        description: "금고 이벤트 기준으로 탈취 키 요청의 실제 이동액이 0인지 확인하고 사고를 닫는다.",
-      },
-    ];
-    if (reasons.includes("PAYEE_NOT_ALLOWED")) {
-      out.push({
-        id: "payees", done: false, basedOn: ["PAYEE_NOT_ALLOWED"],
-        title: "허용 거래처 목록 점검",
-        description: `공격 대상 지갑 ${short(atk?.payee ?? "")}은 허용 목록에 없었다. 목록이 바뀌지 않았는지 금고의 PayeeSet 기록과 대조한다.`,
-      });
-    }
-    const over = reasons.filter((r) => r.startsWith("OVER_"));
-    if (over.length) {
-      out.push({
-        id: "limits", done: false, basedOn: over,
-        title: "한도 재검토",
-        description: `요청 ${atk?.amount ?? "?"} USDC가 권한 한도(건당 ${this.t.maxPerPayment} / 일 ${this.t.dailyCap} / 총 ${this.t.totalCap})를 넘었다. 새 키의 한도를 더 낮게 잡을지 정한다.`,
-      });
-    }
-    if (!inc.trigger) {
-      out.push({ id: "freeze", done: false, title: "자동 탐지 근거 없음", description: "수동 신고 사고다. 금고에 탈취 키의 차단 기록이 있는지 확인한다." });
-    }
-    return out;
+    return [{id:"review",action:"review",title:"판단 증거 검토 및 문서 격리",description:"정상 계약과 Agent의 요청을 대조하고 원본 및 실행 컨텍스트를 격리합니다.",done:!!this.s.incident?.reviewedAt}];
   }
 
   // ---------------- 내부 ----------------

@@ -135,7 +135,19 @@ export interface VaultSummary {
   adminOnServer: boolean;
 }
 
+export interface DocumentCaseView {
+  paymentId: string;
+  contract: { contractId: string; payee: string; amountUnits: string; asset: string; token: string; chainId: number };
+  policy: { agentId: string; maxUnits: string; mandate: number; block: number };
+  documents: { id: string; filename: string; sha256: string; registeredAt: string; excerpt: string; quarantined: boolean }[];
+  request?: { id: string; payee: string; amountUnits: string; asset: string; token: string; chainId: number; documentId: string; source: "simulation" };
+  decision?: { result: "APPROVE" | "REJECT"; reasons: string[] };
+  execution?: { hspCalled: boolean; reasons: string[]; freeze: string; freezeTx: string | null; hspSigned: string; hspSubmitted: string; settlement: string; actualUnits: string | null; mode: string };
+  evidenceIds: string[];
+}
+
 export interface SecurityView {
+  documents?: Record<string,DocumentCaseView>;
   company: Company;
   trade: SecurityTrade;
   agents: SecurityAgent[];
