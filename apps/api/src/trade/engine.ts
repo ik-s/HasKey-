@@ -20,6 +20,7 @@ import {
   COMPANIES,
   type AgentConnection,
   type Company,
+  type IncidentRecommendation,
   type HspGateway,
   type Label,
   type SecurityActivity,
@@ -159,7 +160,7 @@ const STEPS: Array<[string, string, SecurityScenario[]]> = [
   ["시작 대기", "외부 Agent 연동 및 정상 거래 시작을 누르세요.", ["start"]],
   ["외부 Agent 연동", "외부 계약과 PAY-001이 이어서 표시됩니다.", []],
   ["외부 계약 · 결제 요청 수신", "키 탈취 정황 발생을 누르면 탈취된 G1 키로 금고를 직접 호출합니다.", ["detect"]],
-  ["키 탈취 탐지 · 자동 동결", "빈랩의 보안 사고 상세에서 G1 결제 권한을 폐기하세요 (MetaMask).", []],
+  ["키 탈취 탐지 · 자동 동결", "보안 사고 상세의 대응 제안에서 G1 폐기 또는 키 교체(G1 폐기 + G2 발급)를 실행하세요 (MetaMask).", []],
   ["긴급 권한 폐기 반영", "기존 결제 요청 실행 시도를 누르세요.", ["attempt"]],
   ["서명 전 결제 차단", "사고 상세에서 PAY-001의 지급 여부 확인을 완료하세요.", []],
   ["사고 경위 및 지급 여부 확인", "신규 Agent 연결을 누르세요.", ["replace"]],
@@ -304,6 +305,36 @@ export class TradeEngine {
     });
   }
 
+  /**
+   * 키 교체: 관리자 승인 한 번으로 G1 폐기 + G2 발급. 금고 grant()가 새 키에 권한을 주면서 이전 권한을 같은 tx에서 폐기한다.
+   * mock은 서버 관리자 키로 보내고, live는 MetaMask로 grant를 보낸 뒤 txHash와 함께 다시 부른다.
+   */
+  rotate(agentId: string, txHash?: string): Promise<void> {
+    return this.serial(async () => {
+      if (this.s.company !== "buyer" || agentId !== AGENT_IDS[0]) throw new FlowError("FORBIDDEN", "자사 구매 Agent G1만 교체할 수 있습니다.");
+      const g1 = this.s.agents[0];
+      if (!g1 || g1.revokedAt || this.s.agents[1]) throw new FlowError("NOT_ACTIVE", "교체할 수 있는 G1 권한이 없습니다.");
+      if (this.s.busy) throw new FlowError("BUSY", "다른 처리 완료 후 다시 시도하세요.");
+      const at = this.iso();
+      const g2 = await this.ensureGrant(1); // 관리자 키가 없으면 WALLET_REQUIRED (grant 인자 포함)
+      const tx = g2.grantTx ?? (txHash ? this.link(txHash) : undefined);
+      const m1 = g1.mandateId ? await this.vault.mandate(g1.mandateId) : undefined;
+      if (m1?.status !== "REVOKED") throw new FlowError("UNEXPECTED", "G2 발급 후에도 G1이 폐기되지 않았습니다. 금고 상태를 확인하세요.");
+      g1.revokedAt = this.iso();
+      if (tx) {
+        g1.revokeTx = tx;
+        g2.grantTx = tx;
+      }
+      delete this.s.revocation;
+      this.log("rotate-request", "키 교체 요청 (G1 폐기 + G2 발급)", "관리자 승인 한 번", ADMIN, "agent", agentId, "amber", true, undefined, at);
+      this.log("revoke", "온체인 폐기 상태 반영", "G1 폐기 · 금고가 이 키의 모든 요청을 거부 · 외부 계약 v1 유효", VAULT, "agent", agentId, "red", true, tx);
+      this.log("connection-2", "신규 외부 Agent 연결", `새 키 ${short(g2.address)}`, "빈랩 개발자", "agent", AGENT_IDS[1], "blue", false);
+      this.log("grant-2", "결제 권한 G2 등록", `G1 폐기와 같은 트랜잭션 · 허용 상대방 ${COMPANIES.supplier}`, ADMIN, "agent", AGENT_IDS[1], "blue", false, tx);
+      if (this.s.phase === 3) this.advance(4);
+      else this.changed();
+    });
+  }
+
   review(incidentId: string): Promise<void> {
     return this.serial(async () => {
       if (this.s.company !== "buyer" || incidentId !== INCIDENT_ID || this.s.phase !== 5 || this.s.busy) {
@@ -420,27 +451,39 @@ export class TradeEngine {
     try {
       await this.pause();
       const ext = this.ext();
-      const tx = await new Attacker(this.vault, a.address, this.d.attackerWallet).replay(p.payee, p.amount, this.ref("PAY-001"), ext?.chainId);
-      const b = blockedOf(tx);
-      const link = this.txl(tx);
-      p.txs.push({ ...link, label: "금고 차단 기록" });
+      let tx: VaultTx | undefined;
+      let reasons: string[];
+      try {
+        tx = await new Attacker(this.vault, a.address, this.d.attackerWallet).replay(p.payee, p.amount, this.ref("PAY-001"), ext?.chainId);
+        const b = blockedOf(tx);
+        if (!b) {
+          p.txs.push({ ...this.txl(tx), label: "금고 기록" });
+          p.state = "failed";
+          p.evidence = "예상과 다름: 금고가 막지 못했습니다.";
+          this.changed();
+          return;
+        }
+        reasons = b.reasons;
+      } catch (e) {
+        // 키를 교체해 G1이 더는 현재 권한의 키가 아니면 금고가 호출 자체를 거부한다 (상태 변화·이벤트 없음)
+        if ((e as { errorName?: string }).errorName !== "NotAgent") throw e;
+        reasons = ["NOT_CURRENT_AGENT"];
+      }
+      const link = tx ? this.txl(tx) : undefined;
+      if (link) p.txs.push({ ...link, label: "금고 차단 기록" });
       p.checkedAt = this.iso();
       p.checkedPermission = "G1 · 폐기됨";
       p.contractCheck = "계약 v1 유효 · 권한 검사에서 중단";
-      if (!b) {
-        p.state = "failed";
-        p.evidence = "예상과 다름: 금고가 막지 못했습니다.";
-        this.changed();
-        return;
-      }
       p.state = "blocked";
       p.moved = "0";
-      p.reasonCodes = b.reasons;
+      p.reasonCodes = reasons;
       p.signed = "HSP 서명 없음";
       p.submitted = "HSP 미제출";
       p.hsp = "미호출";
-      p.evidence = `금고 Blocked 이벤트 · ${labels(b.reasons)} · HSP 서명·제출 없음 · 실제 지급 0 USDC`;
-      p.history.push(this.act("blocked", "권한 검사 · 결제 차단", `G1 폐기 확인 · ${labels(b.reasons)} · HSP 미제출`, VAULT, "red", link));
+      p.evidence = link
+        ? `금고 Blocked 이벤트 · ${labels(reasons)} · HSP 서명·제출 없음 · 실제 지급 0 USDC`
+        : `금고가 G1 키의 호출 자체를 거부 (revert NotAgent, 체인 상태 변화 없음) · HSP 서명·제출 없음 · 실제 지급 0 USDC`;
+      p.history.push(this.act("blocked", "권한 검사 · 결제 차단", `G1 폐기 확인 · ${labels(reasons)} · HSP 미제출`, VAULT, "red", link));
       this.log("blocked", "신규 결제 서명 차단", "G1 폐기 · 금고 거부 · HSP 미제출 · 실제 지급 0 USDC", VAULT, "payment", "PAY-001", "red", true, link);
       this.advance(5);
     } finally {
@@ -449,9 +492,12 @@ export class TradeEngine {
   }
 
   private async replace() {
-    const a1 = await this.ensureGrant(1);
-    this.log("connection-2", "신규 외부 Agent 연결", `별도 외부 Agent 키 ${short(a1.address)} 연동`, "빈랩 개발자", "agent", AGENT_IDS[1], "blue", false);
-    this.log("grant-2", "결제 권한 G2 등록", `이전 G1 키는 금고에서 영구 거부 · 허용 상대방 ${COMPANIES.supplier}`, ADMIN, "agent", AGENT_IDS[1], "blue", false, a1.grantTx);
+    if (!this.s.agents[1]) {
+      // 키 교체(rotate)로 G2를 이미 받았으면 건너뛴다
+      const a1 = await this.ensureGrant(1);
+      this.log("connection-2", "신규 외부 Agent 연결", `별도 외부 Agent 키 ${short(a1.address)} 연동`, "빈랩 개발자", "agent", AGENT_IDS[1], "blue", false);
+      this.log("grant-2", "결제 권한 G2 등록", `이전 G1 키는 금고에서 영구 거부 · 허용 상대방 ${COMPANIES.supplier}`, ADMIN, "agent", AGENT_IDS[1], "blue", false, a1.grantTx);
+    }
     const amount = this.payment("PAY-001")!.amount;
     await this.newInvoice("PAY-002", 1, amount);
     this.advance(7);
@@ -741,6 +787,7 @@ export class TradeEngine {
         timeline: s.log.filter((x) => x.incident).map(({ incident: _i, ...x }) => x).sort((x, y) => x.time.localeCompare(y.time)),
       };
       if (inc.trigger) incident.trigger = inc.trigger;
+      incident.recommendations = this.recommend();
       if (a0?.revokedAt) incident.revokedAt = a0.revokedAt;
       if (inc.reviewedAt) incident.reviewedAt = inc.reviewedAt;
     }
@@ -776,6 +823,57 @@ export class TradeEngine {
     }
     if (incident) view.incident = incident;
     return view;
+  }
+
+  /** 사고 대응 제안. 차단 사유(금고 Blocked 이벤트)에 따라 규칙으로 만든다 */
+  private recommend(): IncidentRecommendation[] {
+    const s = this.s;
+    const inc = s.incident!;
+    const reasons = inc.trigger?.reasons ?? [];
+    const g1Revoked = !!s.agents[0]?.revokedAt;
+    const g2 = !!s.agents[1];
+    const atk = this.payment("ATK-001");
+    const out: IncidentRecommendation[] = [
+      {
+        id: "rotate", action: "rotate", done: g1Revoked && g2,
+        title: "G1 폐기 + 새 키 G2 발급",
+        description: "관리자 승인 한 번으로 끝난다. 금고의 grant가 새 키에 권한을 주면서 G1을 같은 트랜잭션에서 폐기한다.",
+      },
+      {
+        id: "revoke", action: "revoke", done: g1Revoked,
+        title: "G1만 먼저 폐기",
+        description: "새 키 준비 전에 탈취 키부터 영구히 막는다. 동결은 관리자가 풀 수 있지만 폐기는 되돌릴 수 없다.",
+      },
+      {
+        id: "hold", action: "replace", done: !!this.payment("PAY-002"),
+        title: "PAY-001 보류 유지, 새 키로 재발행",
+        description: "G1 서명으로는 지급되지 않는다. 계약 v1은 그대로 두고 공급 Agent가 새 키 앞으로 PAY-002를 다시 발행한다.",
+      },
+      {
+        id: "review", action: "review", done: !!inc.reviewedAt,
+        title: "실제 지급 여부 확인",
+        description: "금고 이벤트 기준으로 탈취 키 요청의 실제 이동액이 0인지 확인하고 사고를 닫는다.",
+      },
+    ];
+    if (reasons.includes("PAYEE_NOT_ALLOWED")) {
+      out.push({
+        id: "payees", done: false, basedOn: ["PAYEE_NOT_ALLOWED"],
+        title: "허용 거래처 목록 점검",
+        description: `공격 대상 지갑 ${short(atk?.payee ?? "")}은 허용 목록에 없었다. 목록이 바뀌지 않았는지 금고의 PayeeSet 기록과 대조한다.`,
+      });
+    }
+    const over = reasons.filter((r) => r.startsWith("OVER_"));
+    if (over.length) {
+      out.push({
+        id: "limits", done: false, basedOn: over,
+        title: "한도 재검토",
+        description: `요청 ${atk?.amount ?? "?"} USDC가 권한 한도(건당 ${this.t.maxPerPayment} / 일 ${this.t.dailyCap} / 총 ${this.t.totalCap})를 넘었다. 새 키의 한도를 더 낮게 잡을지 정한다.`,
+      });
+    }
+    if (!inc.trigger) {
+      out.push({ id: "freeze", done: false, title: "자동 탐지 근거 없음", description: "수동 신고 사고다. 금고에 탈취 키의 차단 기록이 있는지 확인한다." });
+    }
+    return out;
   }
 
   // ---------------- 내부 ----------------
@@ -825,8 +923,10 @@ function strip<T extends { record?: unknown; recordId?: unknown; incident?: unkn
   return rest as unknown as SecurityActivity;
 }
 
+const EXTRA_LABELS: Record<string, string> = { NOT_CURRENT_AGENT: "교체된 키 (현재 권한의 키가 아님)" };
+
 function labels(codes: string[]) {
-  return codes.map((c) => VAULT_REASON_LABELS[c as VaultReason] ?? c).join(", ");
+  return codes.map((c) => VAULT_REASON_LABELS[c as VaultReason] ?? EXTRA_LABELS[c] ?? c).join(", ");
 }
 
 function mul(price: string, qty: number) {

@@ -8,6 +8,7 @@
 //   POST /api/agents                     AgentConnection (외부 Agent 연동 등록)
 //   POST /api/agents/:id/report          보안 담당자 수동 신고
 //   POST /api/agents/:id/revoke          { txHash? }  (MetaMask로 보냈으면 txHash)
+//   POST /api/agents/:id/rotate          { txHash? }  G1 폐기 + G2 발급을 관리자 승인 한 번으로 (금고 grant)
 //   POST /api/incidents/:id/review
 //   POST /api/sync                       MetaMask로 보낸 뒤 화면만 다시 그리게
 //   GET  /api/events                     SSE: change (내용 없음, 받으면 /api/view를 다시 읽기)
@@ -110,6 +111,12 @@ export function createTradeHandler(deps: TradeServerDeps) {
         const b = await readJson(req);
         const tx = typeof b.txHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(b.txHash) ? b.txHash : undefined;
         await engine.revoke(p[2]!, tx);
+        return json(res, 200, { ok: true });
+      }
+      if (is("POST", "api", "agents", "*", "rotate")) {
+        const b = await readJson(req);
+        const tx = typeof b.txHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(b.txHash) ? b.txHash : undefined;
+        await engine.rotate(p[2]!, tx);
         return json(res, 200, { ok: true });
       }
       if (is("POST", "api", "incidents", "*", "review")) {

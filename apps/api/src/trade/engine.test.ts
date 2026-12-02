@@ -94,6 +94,44 @@ describe("TradeEngine: stolen agent key", { timeout: 120_000 }, () => {
     expect(v.payments).toEqual([]);
   });
 
+  it("auto-freeze → suggested response → one approval rotates G1 to G2 → PAY-002", async () => {
+    const e = m.engine;
+    await e.run("start");
+    await e.run("detect");
+    let v = await e.view("operator");
+    const recs = v.incident!.recommendations!;
+    expect(recs.map((r) => r.id)).toEqual(["rotate", "revoke", "hold", "review", "payees", "limits"]);
+    expect(recs.every((r) => !r.done)).toBe(true);
+    expect(recs.find((r) => r.id === "limits")!.basedOn).toEqual(["OVER_PER_PAYMENT", "OVER_DAILY_CAP"]);
+
+    const before = (await e.evidence()).length;
+    await e.rotate("AGT-BEANLAB-01");
+    const after = await e.evidence();
+    // 한 트랜잭션: MandateRevoked(G1) + MandateGranted(G2)
+    const added = after.slice(before);
+    expect(added.map((x) => x.name)).toEqual(["MandateRevoked", "MandateGranted"]);
+    expect(new Set(added.map((x) => x.tx_hash)).size).toBe(1);
+
+    v = await e.view("operator");
+    expect(v.demo.step).toBe(4);
+    expect(v.agents.map((a) => [a.version, a.chainStatus])).toEqual([["G1", "REVOKED"], ["G2", "ACTIVE"]]);
+    expect(v.incident!.recommendations!.filter((r) => r.done).map((r) => r.id)).toEqual(["rotate", "revoke"]);
+    await expect(e.rotate("AGT-BEANLAB-01")).rejects.toMatchObject({ code: "NOT_ACTIVE" });
+
+    await e.run("attempt");
+    expect((await e.view()).payments.find((p) => p.id === "PAY-001")).toMatchObject({ state: "blocked", moved: 0, reasonCodes: ["NOT_CURRENT_AGENT"] });
+    await e.review("INC-2026-001");
+    await e.run("replace"); // G2는 이미 있으므로 다시 부여하지 않고 PAY-002만
+    v = await e.view("operator");
+    expect(v.agents.filter((a) => a.version === "G2")).toHaveLength(1);
+    expect(v.incident!.recommendations!.filter((r) => r.action).every((r) => r.done)).toBe(true);
+    expect((await e.evidence()).filter((x) => x.name === "MandateGranted")).toHaveLength(2);
+    await e.run("settle");
+    v = await e.view("operator");
+    expect(v.payments.find((p) => p.id === "PAY-002")!.state).toBe("settled");
+    await e.run("reset");
+  });
+
   it("manual report path and external agent connection", async () => {
     const e = m.engine;
     await e.run("start");

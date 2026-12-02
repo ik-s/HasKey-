@@ -96,6 +96,20 @@ export interface SecurityIncident {
   timeline: (SecurityActivity & { record: "agent" | "contract" | "payment"; recordId: string })[];
   /** 자동 탐지 근거: 금고가 같은 tx에서 동결 */
   trigger?: { tx: TxLink; reasons: string[]; by: "tripwire" | "report" };
+  /** 대응 제안 (차단 사유에 따라 규칙으로 만든다). action이 있으면 화면에서 바로 실행 */
+  recommendations?: IncidentRecommendation[];
+}
+
+export interface IncidentRecommendation {
+  id: string;
+  title: string;
+  description: string;
+  /** rotate: POST /api/agents/:id/rotate · revoke: POST /api/agents/:id/revoke · replace: run("replace") · review: review(incidentId) */
+  action?: "rotate" | "revoke" | "replace" | "review";
+  /** 이미 처리됨 */
+  done: boolean;
+  /** 이 제안을 만든 차단 사유 코드 */
+  basedOn?: string[];
 }
 
 export interface SecurityTrade {
