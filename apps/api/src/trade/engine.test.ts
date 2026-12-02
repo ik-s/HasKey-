@@ -1,0 +1,94 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createMockTradeEngine } from "./mock.js";
+import { samplePdf } from "../offchain/documents.js";
+import { evaluate, verifyBundle, type RegistryReader } from "../offchain/verifier.js";
+import { termsHash } from "../offchain/crypto.js";
+import type { Bundle } from "../offchain/records.js";
+
+let m: Awaited<ReturnType<typeof createMockTradeEngine>>;
+let first: Bundle;
+beforeAll(async () => { m = await createMockTradeEngine(); },60000);
+afterAll(async () => { await m?.close(); });
+describe.sequential("document payment workflow", {timeout:120000}, () => {
+  it("rejects a simulated proposal before HSP or vault payment and confirms Guardian freeze separately",async () => {
+    const e = m.engine;
+    await e.run("start");
+    const prepare = vi.spyOn(m.chain().hsp,"preparePayment");
+    await expect(e.decide()).rejects.toThrow();
+    await expect(e.upload(Buffer.from("not PDF"),"invoice.pdf")).rejects.toThrow();
+    await e.upload("mismatch","mismatch.pdf");
+    await e.propose();
+    await e.decide();
+    const view = await e.view();
+    const doc = view.documents!["PAY-001"]!;
+    expect(doc.decision).toMatchObject({result:"REJECT",reasons:["PAYEE_MISMATCH"]});
+    expect(doc.request!.source).toBe("simulation");
+    expect(doc.request!.payee).not.toBe(doc.contract.payee);
+    expect(doc.execution).toMatchObject({hspSigned:"no",hspSubmitted:"no",actualUnits:null,freeze:"confirmed"});
+    expect(view.agents[0]!.chainStatus).toBe("FROZEN");
+    expect((await e.evidence()).map(x=>x.name)).not.toContain("Blocked");
+    expect(prepare).not.toHaveBeenCalled();
+    first = await e.store.load(doc.evidenceIds[0]!);
+    const second = await e.store.load(doc.evidenceIds[1]!);
+    expect(first.payload.execution.freeze).toBe("not-requested");
+    expect(second.payload.previousHash).toBe(termsHash(first.payload));
+    expect((await e.verify(second)).checks.vaultFreeze).toBe("passed");
+    await expect(e.run("settle")).rejects.toThrow();
+  });
+  it("replays downloaded evidence with external trust, detects edits and distinguishes missing PDF/chain",async () => {
+    const e = m.engine, pdf = await e.store.original(first.payload.document.id);
+    const report = await verifyBundle(first,e.trust,{},pdf);
+    expect(report).toMatchObject({status:"UNANCHORED",decision:"REJECT",checks:{originalPdf:"passed",decisionReplay:"passed"}});
+    expect((await e.verify(first)).checks.originalPdf).toBe("not-run");
+    expect((await e.verify(first,Buffer.from("altered"))).status).toBe("INVALID");
+    for (const change of [(b:Bundle)=>b.payload.request.body.payee=b.payload.contract.body.payee,
+      (b:Bundle)=>b.payload.request.body.amountUnits="9",(b:Bundle)=>b.payload.policy.body.maxUnits="99",
+      (b:Bundle)=>b.payload.decision.body.result="APPROVE"]) {
+      const copy = structuredClone(first); change(copy);
+      expect((await verifyBundle(copy,e.trust)).status).toBe("INVALID");
+    }
+    expect((await verifyBundle(first,{...e.trust,verifier:e.trust.supplier})).status).toBe("INVALID");
+    const anchored = structuredClone(first), hash = anchored.seal.body.payloadHash;
+    const addr = e.trust.vault, tx = "0x"+"ab".repeat(32);
+    Object.assign(anchored.anchor,{mode:"onchain",chainId:31337,registry:addr,tx,block:20});
+    const registry: RegistryReader = {address:addr,chainId:31337,lookup:async()=>({hash,paymentId:first.payload.request.body.paymentId,tx,block:20}),confirmedEvent:async()=>true};
+    expect((await verifyBundle(anchored,e.trust,{registry})).status).toBe("VERIFIED");
+    expect((await verifyBundle(anchored,e.trust,{registry:{...registry,confirmedEvent:async()=>false}})).status).toBe("INVALID");
+    const altered = structuredClone(anchored); altered.payload.request.body.amountUnits = "1";
+    expect((await verifyBundle(altered,e.trust,{registry})).status).toBe("TAMPERED");
+    expect((await verifyBundle(anchored,e.trust,{registry:{...registry,lookup:async()=>{throw Error("RPC offline");}}})).status).toBe("UNVERIFIABLE");
+    const b = first.payload, req = {...b.request.body,payee:b.contract.body.payee};
+    const snap = {...b.decision.body.snapshot,allowedPayee:true};
+    expect(evaluate(b.contract.body,b.policy.body,{...req,amountUnits:"1"},snap,true).reasons).toEqual(["AMOUNT_MISMATCH"]);
+    expect(evaluate(b.contract.body,b.policy.body,req,{...snap,available:false},true).reasons).toContain("POLICY_UNAVAILABLE");
+  });
+  it("quarantines the original, rotates to a fresh agent and submits the clean signed invoice only once",async () => {
+    const e = m.engine;
+    await e.review("INC-2026-001");
+    expect((await e.view()).documents!["PAY-001"]!.documents[0]!.quarantined).toBe(true);
+    await expect(e.upload("mismatch","renamed.pdf")).rejects.toThrow("격리");
+    await expect(e.run("replace")).rejects.toThrow();
+    await e.upload("normal","clean.pdf"); await e.run("replace");
+    await expect(e.run("settle")).rejects.toThrow();
+    await e.propose(); await e.decide();
+    const before = (await e.view()).documents!["PAY-002"]!;
+    expect(before.decision?.result).toBe("APPROVE");
+    const concurrent = await Promise.allSettled([e.run("settle"),e.run("settle")]);
+    expect(concurrent.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+    await e.run("retry");
+    const v = await e.view("operator");
+    expect(v.demo.duplicateRejected).toBe(true);
+    expect(v.documents!["PAY-002"]!.execution).toMatchObject({mode:"mock",settlement:"mock",actualUnits:"0",hspSigned:"yes",hspSubmitted:"yes"});
+    expect((await e.evidence()).filter(x=>x.name==="ExternalAuthorized")).toHaveLength(1);
+    expect(v.payments[1]!.hspTx).toBeUndefined();
+  });
+  it("blocks an altered HSP typed chain on the direct normal-invoice path",async () => {
+    const e=m.engine; await e.run("reset"); await e.run("start");
+    const doc=(await e.view()).documents!["PAY-001"]!;
+    await e.upload(samplePdf(doc.contract.payee,doc.contract.amountUnits),"normal.pdf");
+    await e.propose(); await e.decide();
+    m.chain().hsp.tamper = p => {p.typed_data.domain.chainId=1;};
+    await e.run("settle");
+    expect((await e.view()).payments[0]).toMatchObject({state:"blocked",reasonCodes:["CHAIN_MISMATCH"],moved:null});
+  });
+});

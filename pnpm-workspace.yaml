@@ -1,0 +1,5 @@
+# 백엔드 워크스페이스. 프론트(apps/web)는 npm으로 따로 돌린다.
+packages:
+  - "packages/*"
+  - "chains/hashkey/*"
+  - "apps/api"

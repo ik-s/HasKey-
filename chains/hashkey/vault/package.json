@@ -1,0 +1,24 @@
+{
+  "name": "@offchase/hashkey-vault",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/vault.ts",
+    "./testchain": "./src/vault-testchain.ts"
+  },
+  "scripts": {
+    "build:abi": "tsx scripts/compile-vault.ts",
+    "deploy": "tsx scripts/deploy-vault.ts",
+    "keys:new": "tsx scripts/new-keys.ts",
+    "keys:addresses": "tsx scripts/addresses.ts"
+  },
+  "dependencies": {
+    "@offchase/core": "workspace:*",
+    "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "solc": "0.8.28",
+    "ganache": "7.9.2"
+  }
+}

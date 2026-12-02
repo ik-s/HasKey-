@@ -1,22 +1,16 @@
 # HasKey?
 
-기업의 기존 Agent와 결제 서명 경로에 연결되는 결제 보안 Mock 프론트엔드입니다.
+AI Agent는 속을 수 있어도, 기업의 자금까지 속아서는 안 됩니다.
 
-## 로컬 실행
+커피의 신 구매 Agent가 PDF 청구서에서 만든 결제 제안을 양측 서명 계약 및 기업 승인 정책과 대조합니다. 차단·Guardian 동결·HSP 제출·실제 정산은 각각 확인합니다.
 
-```sh
-cd apps/web
-npm ci
-npm run dev
-```
+## 로컬 데모
 
-같은 브라우저의 별도 탭에서 [발표 화면](http://localhost:5173/)과 [조작 화면](http://localhost:5173/operator)을 엽니다.
+1. 저장소 루트에서 `pnpm install --frozen-lockfile`, `pnpm --filter @offchase/api start`를 실행합니다.
+2. 별도 터미널에서 `cd apps/web`, `npm ci`, `npm run dev`를 실행합니다.
+3. [운영자 화면](http://localhost:5173/operator)에서 계약 체결 → 수취인 불일치 PDF → 제안 생성 → 검증을 진행합니다. [발표 화면](http://localhost:5173/)에 같은 백엔드 결과가 표시됩니다.
+4. 사고의 판단 증거를 검토하고 문서를 격리합니다. 정상 PDF 준비 → Agent 교체 → 새 제안 생성 및 검증 → HSP 지급 순으로 재개합니다.
 
-## 테스트
+기본 실행은 로컬 금고 및 Mock HSP입니다. 문서 기반 Agent는 명시적인 시뮬레이션이며 Evidence Registry는 ABI 연결 전까지 UNANCHORED입니다.
 
-1. `/operator`에서 **초기화 → 외부 Agent 연동 및 정상 거래 시작 → 키 탈취 정황 발생**으로 진행합니다.
-2. 대시보드의 **사고 상세 → 긴급 권한 폐기**에서 G1 폐기를 확인합니다. `/operator`에서 **기존 결제 요청 실행 시도**를 누릅니다.
-3. 사고 상세에서 PAY-001의 요청액 1,000 USDC와 실제 지급액 0 USDC를 확인한 뒤 **지급 여부 확인 완료**를 누릅니다.
-4. `/operator`에서 **신규 Agent 연결 → 정상 결제 진행**을 누릅니다. 공급기업으로 전환하면 PAY-002의 Mock 정산 증빙을 볼 수 있습니다.
-
-타입과 빌드는 `npm run build`로 확인합니다. [구현 및 연동 범위](apps/web/INTEGRATION.md)
+[독립 검증 CLI, 검증 범위, Off-Chase 참고 코드와 라이선스 확인](./OFFCHAIN.md) · [기존 금고 및 HSP 백엔드](./BACKEND.md)
