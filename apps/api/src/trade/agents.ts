@@ -160,7 +160,16 @@ export class BuyerAgent {
       if (facts.value !== approved.amountUnits) mismatch.push("HSP_AMOUNT_MISMATCH");
       if (!sameAddress(facts.token,approved.token)) mismatch.push("ASSET_MISMATCH");
       if (facts.chainId !== approved.chainId) mismatch.push("CHAIN_MISMATCH");
-      if (prepared.payment_request_id !== i.payment_request_id || prepared.flow_id !== i.flow_id) mismatch.push("HSP_ORDER_MISMATCH");
+      if (prepared.flow_id !== i.flow_id) mismatch.push("HSP_ORDER_MISMATCH");
+      if (prepared.payment_request_id !== undefined) {
+        if (prepared.payment_request_id !== i.payment_request_id) mismatch.push("HSP_ORDER_MISMATCH");
+      } else if (!mismatch.length) {
+        // HSP can omit the request ID in prepare_payment. Check the order by its flow before signing.
+        const order = await this.hsp.getOrder(i.flow_id);
+        if (order.flow_id !== i.flow_id || order.payment_request_id !== i.payment_request_id ||
+            !sameAddress(order.pay_to,approved.payee) || !sameAddress(order.token,approved.token) ||
+            toRaw(order.amount,6) !== approved.amountUnits || order.chain_id !== approved.chainId) mismatch.push("HSP_ORDER_MISMATCH");
+      }
       const [mandate, head] = await Promise.all([this.vault.mandate(),this.vault.head()]);
       if (mandate?.id !== mandateId || mandate.status !== "ACTIVE" || mandate.expires_at <= head.unix ||
           !sameAddress(mandate.agent,this.address)) mismatch.push("PERMISSION_REVOKED");
