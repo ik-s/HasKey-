@@ -52,7 +52,14 @@ export function DocumentReview({record,controls=false}:{record:DocumentCaseView;
       ['실행 방식',record.execution.mode],['실제 지급 확인액',record.execution.actualUnits===null?'미확인':usdc(record.execution.actualUnits)]] }/>}
   </div></Card>
 }
-type Report = { status:string; decision?:string; checks:Record<string,string>; payloadHash?:string; declaredHash?:string }
+type Report = {
+  status:string
+  decision?:string
+  checks:Record<string,string>
+  payloadHash?:string
+  declaredHash?:string
+  registration?: {chainId:number; registry:string; tx:string; block:number; url?:string}
+}
 type Evidence = {payload:{document:unknown;contract:unknown;policy:unknown;request:unknown;decision:unknown;execution:unknown;previousHash:string|null};anchor:unknown}
 async function toBase64(file:File) {
   if (file.size>2*1024*1024) throw new Error('원본 PDF는 최대 2 MiB입니다.')
@@ -85,9 +92,19 @@ export function EvidenceReview({ids}:{ids:string[]}) {
     <button className="button" disabled={busy || (!id && !external)} onClick={()=>void verify()}>{busy?'검증 중…':'증거 독립 검증'}</button>
     {error && <p className="form-error" role="alert">{error}</p>}
     {report && <div role="status"><h3>{report.status}</h3><Fields items={ [['결제 판단',report.decision ?? '확인 불가'],['재계산한 해시',report.payloadHash ?? '계산 불가'],['파일에 기록된 해시',report.declaredHash ?? '없음'],...Object.entries(report.checks) as [string,string][]] }/></div>}
+    {report?.registration && <section>
+      <h3>Registry 등록 증빙</h3>
+      <Fields items={[
+        ['등록 체인', report.registration.chainId === 31337 ? '로컬 체인 (31337)' : report.registration.chainId],
+        ['Registry 주소', <CompactAddress address={report.registration.registry}/>],
+        ['등록 블록', report.registration.block],
+        ['등록 트랜잭션', report.registration.url
+          ? <a href={report.registration.url} target="_blank" rel="noreferrer"><CompactAddress address={report.registration.tx}/></a>
+          : <CompactAddress address={report.registration.tx}/>],
+      ]}/>
+    </section>}
     {bundle && Object.entries({'Document Evidence':bundle.payload.document,'Contract & Policy':[bundle.payload.contract,bundle.payload.policy],'Agent Request':bundle.payload.request,
       'Verification Decision':bundle.payload.decision,'On-chain Evidence':bundle.anchor,'Execution Result':bundle.payload.execution,'이전 증거 해시':bundle.payload.previousHash}).map(([title,value])=>
         <details key={title}><summary>{title}</summary><pre>{JSON.stringify(value,null,2)}</pre></details>)}
-    <small>UNANCHORED는 Registry 등록 전입니다. 원본 PDF 미제공 시 파일 대조는 not-run으로 남습니다.</small>
   </div></Card>
 }

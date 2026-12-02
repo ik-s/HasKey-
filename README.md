@@ -11,6 +11,6 @@ AI Agent는 속을 수 있어도, 기업의 자금까지 속아서는 안 됩니
 3. [운영자 화면](http://localhost:5173/operator)에서 계약 체결 → 수취인 불일치 PDF → 제안 생성 → 검증을 진행합니다. [발표 화면](http://localhost:5173/)에 같은 백엔드 결과가 표시됩니다.
 4. 사고의 판단 증거를 검토하고 문서를 격리합니다. 정상 PDF 준비 → Agent 교체 → 새 제안 생성 및 검증 → HSP 지급 순으로 재개합니다.
 
-기본 실행은 로컬 금고 및 Mock HSP입니다. 문서 기반 Agent는 명시적인 시뮬레이션이며 Evidence Registry는 ABI 연결 전까지 UNANCHORED입니다.
+기본 실행은 로컬 AgentVault·EvidenceRegistry 및 Mock HSP입니다. 문서 기반 Agent는 시뮬레이션으로 동작합니다.
 
 [독립 검증 CLI, 검증 범위, Off-Chase 참고 코드와 라이선스 확인](./OFFCHAIN.md) · [기존 금고 및 HSP 백엔드](./BACKEND.md)
