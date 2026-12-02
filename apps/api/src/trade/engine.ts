@@ -96,11 +96,11 @@ export interface TradeEngineDeps {
 const TRADE_ID = "TRD-2026-001";
 const CONTRACT_ID = "CTR-001-V1";
 const AGENT_IDS = ["AGT-BEANLAB-01", "AGT-BEANLAB-02"] as const;
-const AGENT_NAMES = ["빈랩 구매 Agent", "빈랩 신규 구매 Agent"] as const;
+const AGENT_NAMES = ["커피의 신 구매 Agent", "커피의 신 신규 구매 Agent"] as const;
 const INCIDENT_ID = "INC-2026-001";
 const GUARD = "HasKey? Payment Guard";
-const ADMIN = "빈랩 관리자";
-const REPORTER = "빈랩 보안 담당자";
+const ADMIN = "커피의 신 관리자";
+const REPORTER = "커피의 신 보안 담당자";
 const VAULT = "HashKey Chain 금고";
 
 interface PaymentRec {
@@ -328,7 +328,7 @@ export class TradeEngine {
       delete this.s.revocation;
       this.log("rotate-request", "키 교체 요청 (G1 폐기 + G2 발급)", "관리자 승인 한 번", ADMIN, "agent", agentId, "amber", true, undefined, at);
       this.log("revoke", "온체인 폐기 상태 반영", "G1 폐기 · 금고가 이 키의 모든 요청을 거부 · 외부 계약 v1 유효", VAULT, "agent", agentId, "red", true, tx);
-      this.log("connection-2", "신규 외부 Agent 연결", `새 키 ${short(g2.address)}`, "빈랩 개발자", "agent", AGENT_IDS[1], "blue", false);
+      this.log("connection-2", "신규 외부 Agent 연결", `새 키 ${short(g2.address)}`, "커피의 신 개발자", "agent", AGENT_IDS[1], "blue", false);
       this.log("grant-2", "결제 권한 G2 등록", `G1 폐기와 같은 트랜잭션 · 허용 상대방 ${COMPANIES.supplier}`, ADMIN, "agent", AGENT_IDS[1], "blue", false, tx);
       if (this.s.phase === 3) this.advance(4);
       else this.changed();
@@ -381,7 +381,7 @@ export class TradeEngine {
     const amount = mul(t.unitPrice, t.qty);
     await this.ensurePayee();
     const a0 = await this.ensureGrant(0);
-    this.log("connection", "외부 Agent 연동 완료", "API로 외부 Agent와 금고 결제 경로 연결", "빈랩 개발자", "agent", AGENT_IDS[0], "blue", true);
+    this.log("connection", "외부 Agent 연동 완료", "API로 외부 Agent와 금고 결제 경로 연결", "커피의 신 개발자", "agent", AGENT_IDS[0], "blue", true);
     this.log("grant", "결제 권한 G1 등록", `허용 상대방 ${COMPANIES.supplier} · 건당 ${t.maxPerPayment} / 일 ${t.dailyCap} / 총 ${t.totalCap} USDC`, ADMIN, "agent", AGENT_IDS[0], "blue", true, a0.grantTx);
     this.advance(1);
     this.s.busy = true;
@@ -495,7 +495,7 @@ export class TradeEngine {
     if (!this.s.agents[1]) {
       // 키 교체(rotate)로 G2를 이미 받았으면 건너뛴다
       const a1 = await this.ensureGrant(1);
-      this.log("connection-2", "신규 외부 Agent 연결", `별도 외부 Agent 키 ${short(a1.address)} 연동`, "빈랩 개발자", "agent", AGENT_IDS[1], "blue", false);
+      this.log("connection-2", "신규 외부 Agent 연결", `별도 외부 Agent 키 ${short(a1.address)} 연동`, "커피의 신 개발자", "agent", AGENT_IDS[1], "blue", false);
       this.log("grant-2", "결제 권한 G2 등록", `이전 G1 키는 금고에서 영구 거부 · 허용 상대방 ${COMPANIES.supplier}`, ADMIN, "agent", AGENT_IDS[1], "blue", false, a1.grantTx);
     }
     const amount = this.payment("PAY-001")!.amount;
@@ -723,7 +723,7 @@ export class TradeEngine {
       }
       s.custom.forEach((c, i) => {
         const history: SecurityActivity[] = [
-          { id: `${c.identifier}-connection`, title: "외부 Agent 연동 완료", description: `${c.method} · 금고 권한 미부여 (관리자 부여 필요)`, tone: "blue", time: c.at, actor: "빈랩 개발자" },
+          { id: `${c.identifier}-connection`, title: "외부 Agent 연동 완료", description: `${c.method} · 금고 권한 미부여 (관리자 부여 필요)`, tone: "blue", time: c.at, actor: "커피의 신 개발자" },
         ];
         if (c.revokedAt) history.push({ id: `${c.identifier}-revoke`, title: `권한 M${i + 1} 폐기`, description: "연동 해제", tone: "red", time: c.revokedAt, actor: ADMIN });
         const ag: SecurityAgent = {

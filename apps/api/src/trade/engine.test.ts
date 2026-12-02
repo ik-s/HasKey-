@@ -18,7 +18,7 @@ describe("TradeEngine: stolen agent key", { timeout: 120_000 }, () => {
     expect(v.demo.step).toBe(2);
     expect(v.agents.map((a) => [a.id, a.version, a.status.text, a.method])).toEqual([["AGT-BEANLAB-01", "G1", "유효", "API"]]);
     expect(v.trade.contract?.hash).toMatch(/^0x/);
-    expect(v.payments).toEqual([expect.objectContaining({ id: "PAY-001", amount: 1000, state: "pending", moved: null, counterparty: "생두 공급사" })]);
+    expect(v.payments).toEqual([expect.objectContaining({ id: "PAY-001", amount: 1000, state: "pending", moved: null, counterparty: "원두종결" })]);
     expect(v.vault!.balance).toBe(10000);
 
     // 탈취 키로 금고 직접 호출 → 0원, 자동 동결, 사고
@@ -82,7 +82,7 @@ describe("TradeEngine: stolen agent key", { timeout: 120_000 }, () => {
     expect(v.agents).toEqual([]);
     expect(v.incident).toBeUndefined();
     expect(v.payments.map((p) => p.id)).toEqual(["PAY-001", "PAY-002"]);
-    expect(v.payments[0]).toMatchObject({ counterparty: "빈랩", history: [], evidence: "관련 결제의 HSP 제출 및 대금 수취 없음" });
+    expect(v.payments[0]).toMatchObject({ counterparty: "커피의 신", history: [], evidence: "관련 결제의 HSP 제출 및 대금 수취 없음" });
     await e.setWorkspace("buyer");
 
     const ev = (await e.evidence()).map((x) => x.name);
@@ -135,12 +135,12 @@ describe("TradeEngine: stolen agent key", { timeout: 120_000 }, () => {
   it("manual report path and external agent connection", async () => {
     const e = m.engine;
     await e.run("start");
-    await expect(e.connect({ name: "x", identifier: "AGT-BEANLAB-01", method: "API", counterparty: "생두 공급사", limit: 1, token: "USDC", expires: "2099-01-01T00:00:00Z" })).rejects.toMatchObject({ code: "DUPLICATE" });
-    await e.connect({ name: "정산 Agent", identifier: "AGT-EXT-01", method: "SDK", counterparty: "생두 공급사", limit: 500, token: "USDC", expires: "2099-01-01T00:00:00Z" });
+    await expect(e.connect({ name: "x", identifier: "AGT-BEANLAB-01", method: "API", counterparty: "원두종결", limit: 1, token: "USDC", expires: "2099-01-01T00:00:00Z" })).rejects.toMatchObject({ code: "DUPLICATE" });
+    await e.connect({ name: "정산 Agent", identifier: "AGT-EXT-01", method: "SDK", counterparty: "원두종결", limit: 500, token: "USDC", expires: "2099-01-01T00:00:00Z" });
     await e.report("AGT-BEANLAB-01");
     const v = await e.view("operator");
     expect(v.demo.step).toBe(3);
-    expect(v.incident).toMatchObject({ reporter: "빈랩 보안 담당자", type: "Agent 인증 키 탈취 의심" });
+    expect(v.incident).toMatchObject({ reporter: "커피의 신 보안 담당자", type: "Agent 인증 키 탈취 의심" });
     expect(v.incident!.trigger).toBeUndefined();
     expect(v.agents.find((a) => a.id === "AGT-EXT-01")).toMatchObject({ version: "M1", method: "SDK", active: true });
     await e.run("reset");

@@ -11,7 +11,7 @@ export interface TxLink {
 export type SecurityActivity = { id: string; title: string; description: string; tone: Tone; time: string; actor?: string; tx?: TxLink };
 
 export type Company = "buyer" | "supplier";
-export const COMPANIES: Record<Company, string> = { buyer: "빈랩", supplier: "생두 공급사" };
+export const COMPANIES: Record<Company, string> = { buyer: "커피의 신", supplier: "원두종결" };
 export type SecurityScenario = "reset" | "start" | "detect" | "attempt" | "replace" | "settle" | "retry";
 export const SECURITY_SCENARIOS: SecurityScenario[] = ["reset", "start", "detect", "attempt", "replace", "settle", "retry"];
 export type SecurityPaymentState = "pending" | "checking" | "submitted" | "settled" | "blocked" | "failed" | "review";

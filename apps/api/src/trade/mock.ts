@@ -10,7 +10,7 @@ import { MemoryHsp } from "../mock/hsp.js";
 import { TradeEngine, type TradeConfig } from "./engine.js";
 
 export async function createMockChain(fund = "10000", settle: "fund" | "external" = "external") {
-  const c = await createVaultTestChain({ fund, company: "빈랩" });
+  const c = await createVaultTestChain({ fund, company: "커피의 신" });
   // external: HSP는 Sepolia USDC로 따로 정산 (목은 토큰을 옮기지 않음). fund: 금고와 같은 체인의 토큰으로
   if (settle === "external") return { ...c, hsp: new MemoryHsp() };
   const hsp = new MemoryHsp({ token: c.token, chainId: 31337, symbol: "USDC" });

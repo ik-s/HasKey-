@@ -97,20 +97,26 @@ export class McpHspGateway implements HspGateway {
   async chainTokens(): Promise<TokenCfg[]> {
     if (this.tokens) return this.tokens;
     const raw = await this.call("get_chain_config", {});
-    const list = (Array.isArray(raw) ? raw : pick(raw, "chains", "networks", "data")) as unknown[];
+    // 실제 응답 (2026-12-03 확인): { networks: [{ chain_id, name, ... }], tokens: [{ chain_id, address, symbol, decimals, payment_protocol, ... }] }
+    // 예전 추측 모양(networks[].tokens)도 그대로 받는다
+    const nets = (Array.isArray(raw) ? raw : pick(raw, "networks", "chains", "data")) as unknown[];
+    const netName = new Map<number, string>();
+    const rows: Array<{ t: unknown; chainId: number }> = [];
+    for (const c of Array.isArray(nets) ? nets : []) {
+      const id = Number(pick(c, "chain_id", "chainId"));
+      netName.set(id, String(pick(c, "name", "network") ?? ""));
+      for (const t of (pick(c, "tokens") as unknown[]) ?? []) rows.push({ t, chainId: id });
+    }
+    for (const t of (pick(raw, "tokens") as unknown[]) ?? []) rows.push({ t, chainId: Number(pick(t, "chain_id", "chainId")) });
     const out: TokenCfg[] = [];
-    for (const c of Array.isArray(list) ? list : []) {
-      const chainId = Number(pick(c, "chain_id", "chainId"));
+    for (const { t, chainId } of rows) {
       if (chainId !== this.o.chainId) continue;
-      const network = String(pick(c, "network", "name") ?? "");
-      for (const t of (pick(c, "tokens") as unknown[]) ?? []) {
-        const symbol = pick(t, "symbol", "coin", "name");
-        const address = pick(t, "address", "contract_address");
-        const decimals = Number(pick(t, "decimals"));
-        const protocol = String(pick(t, "payment_protocol") ?? "");
-        if (typeof symbol === "string" && typeof address === "string" && Number.isInteger(decimals)) {
-          out.push({ symbol, address, decimals, protocol, network, chainId });
-        }
+      const symbol = pick(t, "symbol", "coin", "name");
+      const address = pick(t, "address", "contract_address");
+      const decimals = Number(pick(t, "decimals"));
+      const protocol = String(pick(t, "payment_protocol") ?? "");
+      if (typeof symbol === "string" && typeof address === "string" && Number.isInteger(decimals)) {
+        out.push({ symbol, address, decimals, protocol, network: netName.get(chainId) ?? String(pick(t, "network") ?? ""), chainId });
       }
     }
     if (!out.length) throw new HspError("get_chain_config", "BAD_RESPONSE", `체인 ${this.o.chainId}의 토큰을 못 찾음`);
@@ -230,7 +236,8 @@ export class McpHspGateway implements HspGateway {
     const f = (await this.call("finalize_payment", { signature, ...p.finalize })) as Record<string, unknown>;
     if (f.payment_mandate_json === undefined) throw new HspError("finalize_payment", "BAD_RESPONSE", "payment_mandate_json 없음");
     // payment_mandate_json이 submit_payment의 유일한 입력 (손대지 않음)
-    const s = await this.call("submit_payment", { payment_mandate_json: f.payment_mandate_json });
+    const pmj = typeof f.payment_mandate_json === "string" ? f.payment_mandate_json : JSON.stringify(f.payment_mandate_json);
+    const s = await this.call("submit_payment", { payment_mandate_json: pmj });
     return {
       payment_request_id: String(pick(s, "payment_request_id") ?? p.payment_request_id ?? ""),
       hsp_status: String(pick(s, "status") ?? "payment-submitted"),

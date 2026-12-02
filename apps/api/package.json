@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
-    "demo": "tsx scripts/demo.ts"
+    "demo": "tsx scripts/demo.ts",
+    "hsp:pay": "tsx scripts/hsp-pay.ts"
   },
   "dependencies": {
     "@offchase/core": "workspace:*",
