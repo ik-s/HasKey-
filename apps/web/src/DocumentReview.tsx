@@ -29,7 +29,7 @@ export function DocumentReview({record,controls=false}:{record:DocumentCaseView;
     <table className="compare"><caption>승인 계약과 Agent 제안 비교</caption><thead><tr><th>조건</th><th>승인 계약</th><th>Agent 제안 · 시뮬레이션</th></tr></thead>
       <tbody>{[['수취 주소',c.payee,r?.payee],['금액',usdc(c.amountUnits),r && usdc(r.amountUnits)],['토큰',c.token,r?.token],['체인 ID',String(c.chainId),r && String(r.chainId)]].map(([label,expected,actual])=><tr key={label}><th>{label}</th><td>{expected}</td><td className={actual && actual.toLowerCase()!==expected?.toLowerCase()?'mismatch':''}>{actual ?? '제안 전'}{actual && actual.toLowerCase()!==expected?.toLowerCase() && ' · 불일치'}</td></tr>)}</tbody></table>
     {d && <p><Badge text={d.result} tone={d.result==='REJECT'?'red':'green'}/> {d.reasons.join(', ')}</p>}
-    {record.execution && <Fields items={ [['Guardian 동결',record.execution.freeze],['동결 트랜잭션',record.execution.freezeTx ?? '없음'],['HSP 서명 / 제출',record.execution.hspSigned+' / '+record.execution.hspSubmitted],
+    {record.execution && <Fields items={ [['Guardian 동결',record.execution.freeze],['동결 트랜잭션',record.execution.freezeTx ?? '없음'],['HSP 결제 호출',record.execution.hspCalled?'호출':'미호출'],['실행 사유',record.execution.reasons?.join(', ') || '없음'],['HSP 서명 / 제출',record.execution.hspSigned+' / '+record.execution.hspSubmitted],
       ['실행 방식',record.execution.mode],['실제 지급 확인액',record.execution.actualUnits===null?'미확인':usdc(record.execution.actualUnits)]] }/>}
   </div></Card>
 }

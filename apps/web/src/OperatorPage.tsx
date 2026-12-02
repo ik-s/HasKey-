@@ -41,6 +41,6 @@ export function OperatorPage({view,api,error}:{view?:SecurityView;api:SecurityAp
       {action('중복 지급 검사',step===9,()=>api.run('retry'))}
     </div>{failure && <p role="alert" className="form-error">{failure}</p>}{demo?.duplicateRejected && <p role="status">동일 결제 ID의 재지급이 차단됐습니다.</p>}</Card>
     {record && <DocumentReview record={record}/>}
-    {buyer && <EvidenceReview ids={ids}/>}
+    {buyer && <EvidenceReview key={ids.join(",")} ids={ids}/>}
   </main>
 }
