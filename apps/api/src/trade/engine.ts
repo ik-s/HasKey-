@@ -517,7 +517,7 @@ export class TradeEngine {
     this.changed();
     try {
       await this.pause();
-      const out = await this.buyer(p.agentIndex).pay(invoice,guard.request!.body);
+      const out = await this.buyer(p.agentIndex).pay(invoice,guard.request!.body,guard.policy.body.mandate);
       p.checkedAt = this.iso();
       if (out.kind === "blocked") {
         p.state = "blocked";
@@ -568,6 +568,7 @@ export class TradeEngine {
     p.hsp = q.hsp_status;
     if (q.flow_id !== p.invoice!.body.flow_id || q.payment_request_id !== p.invoice!.body.payment_request_id) throw new FlowError("HSP_ORDER_MISMATCH","정산 응답의 주문이 일치하지 않습니다.");
     if (q.status === "FAILED") {
+      await p.guard!.follow({reasons:[q.status_reason ?? q.hsp_status],settlement:"unconfirmed"});
       p.state = "failed";
       p.reasonCodes = [q.status_reason ?? q.hsp_status];
       this.changed();
