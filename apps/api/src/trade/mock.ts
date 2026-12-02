@@ -8,12 +8,14 @@ import { testUsdcAbi } from "@offchase/hashkey-vault";
 import { createVaultTestChain, TEST_KEYS } from "@offchase/hashkey-vault/testchain";
 import { MOCK_USDC, MemoryHsp } from "../mock/hsp.js";
 import { TradeEngine, type TradeConfig } from "./engine.js";
+import { registryAdapter } from "../offchain/registry.js";
 
 export async function createMockChain(fund = "10000", settle: "fund" | "external" = "external") {
   const c = await createVaultTestChain({ fund, company: "커피의 신" });
+  const registry = registryAdapter((await c.deployEvidence()).registrar,31337);
   await c.vault.as(c.accounts.admin).setGuardian(c.accounts.guardian);
   // external: HSP는 Sepolia USDC로 따로 정산 (목은 토큰을 옮기지 않음). fund: 금고와 같은 체인의 토큰으로
-  if (settle === "external") return { ...c, hsp: new MemoryHsp() };
+  if (settle === "external") return { ...c, registry, hsp: new MemoryHsp() };
   const hsp = new MemoryHsp({ token: c.token, chainId: 31337, symbol: "USDC" });
   hsp.onFinalize = async ({ payer, pay_to, raw }) => {
     // 실제 HSP 릴레이어 대신 지급인 키로 옮긴다 (목에서만, 키가 공개 테스트 키)
@@ -24,7 +26,7 @@ export async function createMockChain(fund = "10000", settle: "fund" | "external
     await c.publicClient.waitForTransactionReceipt({ hash });
     return hash;
   };
-  return { ...c, hsp };
+  return { ...c, registry, hsp };
 }
 
 export async function createMockTradeEngine(o: { stepDelayMs?: number; trade?: Partial<TradeConfig>; settle?: "fund" | "external" } = {}) {
@@ -32,6 +34,7 @@ export async function createMockTradeEngine(o: { stepDelayMs?: number; trade?: P
   let chain = await createMockChain("10000", mode);
   const engine = new TradeEngine({
     vault: chain.vault,
+    registry: chain.registry,
     hsp: chain.hsp,
     buyerKeys: [TEST_KEYS.buyerAgent, TEST_KEYS.buyerAgent2],
     policyKey: TEST_KEYS.admin, writerKey: ("0x" + "e2".repeat(32)) as Hex,
@@ -46,7 +49,7 @@ export async function createMockTradeEngine(o: { stepDelayMs?: number; trade?: P
     resetChain: async () => {
       await chain.close();
       chain = await createMockChain("10000", mode);
-      return { vault: chain.vault, hsp: chain.hsp };
+      return { vault: chain.vault, hsp: chain.hsp, registry: chain.registry };
     },
   });
   return { engine, chain: () => chain, close: () => chain.close() };

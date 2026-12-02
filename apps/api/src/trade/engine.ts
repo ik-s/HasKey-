@@ -86,7 +86,7 @@ export interface TradeEngineDeps {
   /** HSP 정산 방식. external이면 금고(HashKey Chain)는 승인·기록만, 돈은 HSP 체인(Sepolia)에서 */
   settle?: { mode: "fund" } | { mode: "external"; chainId: number; label: string; explorerTx?: string };
   /** mock: 체인을 처음부터 다시 (금고 새로 배포) */
-  resetChain?: () => Promise<{ vault: ViemVault; hsp: HspGateway }>;
+  resetChain?: () => Promise<{ vault: ViemVault; hsp: HspGateway; registry?: RegistryAdapter }>;
   stepDelayMs?: number;
   now?: () => Date;
   /** 체인 결제 참조 앞부분. 체인 기록은 지울 수 없어 live에서는 실행마다 다르게 */
@@ -176,6 +176,7 @@ export class TradeEngine {
   readonly events = new EventEmitter();
   private s: State = fresh();
   private vault: ViemVault;
+  private registry?: RegistryAdapter;
   private hsp: HspGateway;
   private readonly t: TradeConfig;
   private readonly now: () => Date;
@@ -187,6 +188,7 @@ export class TradeEngine {
   constructor(private readonly d: TradeEngineDeps) {
     this.store = new EvidenceStore(d.evidenceDir);
     this.vault = d.vault;
+    this.registry = d.registry;
     this.hsp = d.hsp;
     this.t = { ...DEFAULT_TRADE, ...d.trade };
     this.now = d.now ?? (() => new Date());
@@ -248,7 +250,7 @@ export class TradeEngine {
   decide() { return this.serial(() => this.detect()); }
   async verify(input: unknown,pdf?: Buffer) {
     const readers = chainReaders(this.d.vaultRpc,this.d.settlementRpc);
-    return verifyBundle(input,this.trust,{...readers,registry:this.d.registry,freeze:async b => {
+    return verifyBundle(input,this.trust,{...readers,registry:this.registry,freeze:async b => {
       if (readers.freeze) return readers.freeze(b);
       const events = await this.vault.events();
       return events.some(e => e.name === "MandateFrozen" && e.tx_hash === b.payload.execution.freezeTx &&
@@ -420,6 +422,7 @@ export class TradeEngine {
     if (this.d.resetChain) {
       const r = await this.d.resetChain();
       this.vault = r.vault;
+      this.registry = r.registry;
       this.hsp = r.hsp;
     }
     this.recovery = undefined;
@@ -673,7 +676,7 @@ export class TradeEngine {
       payee:c.buyer.body.payee,maxUnits:baseUnits(m.max_per_payment),mandate:m.id,expiresAt:m.expires_at,version:1,
       block:(await this.vault.head()).block,vault:this.vault.address,vaultChain:this.d.info.chainId});
     const rec = this.addPayment({ id, agentIndex, attack: false, amount, payee: inv.body.pay_to });
-    rec.guard = new PaymentCase(c.buyer,c.supplier,await sign(this.d.policyKey,policy),inv.body.payment_id,this.store,this.d.writerKey,this.d.registry);
+    rec.guard = new PaymentCase(c.buyer,c.supplier,await sign(this.d.policyKey,policy),inv.body.payment_id,this.store,this.d.writerKey,this.registry);
     rec.invoice = inv;
     rec.history.push(this.act(`${id}-receive`, "결제 요청 수신", `외부 Agent · G${agentIndex + 1} · 계약 v1 참조 · 공급 Agent 서명 청구서 · HSP 주문 ${inv.body.flow_id}`, GUARD, "blue"));
     return rec;

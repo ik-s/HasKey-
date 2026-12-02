@@ -7,6 +7,8 @@ import { privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { agentVaultAbi, agentVaultBytecode, testUsdcAbi, testUsdcBytecode } from "./vault-artifact.js";
 import { ViemVault } from "./vault.js";
+import { evidenceRegistryAbi, evidenceRegistryBytecode } from "./evidence-artifact.js";
+import { ViemEvidence } from "./evidence.js";
 
 export const TEST_KEYS = {
   admin: ("0x" + "a1".repeat(32)) as Hex, // 구매사 관리자 (실제로는 MetaMask)
@@ -49,5 +51,14 @@ export async function createVaultTestChain(o: { fund?: string; company?: string 
     await provider.request({ method: "evm_increaseTime", params: [s] });
     await provider.request({ method: "evm_mine", params: [] });
   };
-  return { vault, address, token, accounts, keys: TEST_KEYS, publicClient, increaseTime, close: () => provider.disconnect() };
+  /** EvidenceRegistry 배포. 관리자가 owner, 가디언 키가 등록 키 */
+  const deployEvidence = async (registrars: Address[] = [accounts.guardian]) => {
+    const rc = await publicClient.waitForTransactionReceipt({
+      hash: await admin.deployContract({ abi: evidenceRegistryAbi, bytecode: evidenceRegistryBytecode, args: [accounts.admin, registrars] }),
+    });
+    const at = rc.contractAddress!;
+    const client = (k: Hex) => new ViemEvidence({ address: at, publicClient, wallet: wallet(k), explorerTx: "http://localhost/tx/" });
+    return { address: at, registrar: client(TEST_KEYS.guardian), client };
+  };
+  return { vault, address, token, accounts, keys: TEST_KEYS, publicClient, increaseTime, deployEvidence, close: () => provider.disconnect() };
 }

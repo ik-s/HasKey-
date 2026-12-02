@@ -1,6 +1,6 @@
 // 회사 금고(AgentVault) 배포 (forge 없이 viem). 비밀 키는 환경변수로만, 출력하지 않는다.
 //   NETWORK=hsk_testnet DEPLOYER_PRIVATE_KEY=... ADMIN_ADDRESS=<MetaMask 주소> pnpm --filter @offchase/hashkey-vault run deploy
-// 선택: TOKEN_ADDRESS (없으면 TestUSDC를 새로 배포하고 금고에 FUND만큼 발행), FUND (기본 100), COMPANY (기본 빈랩),
+// 선택: TOKEN_ADDRESS (없으면 TestUSDC를 새로 배포하고 금고에 FUND만큼 발행), FUND (기본 100), COMPANY (기본 커피의 신),
 //       BUYER_AGENT_KEY·BUYER_AGENT_KEY_2·ADMIN_PRIVATE_KEY → 각 주소에 HSK 가스가 GAS_TOPUP(기본 0.02)보다 적으면 채워 줌
 //       메인넷: NETWORK=hsk_mainnet CONFIRM=mainnet (TOKEN_ADDRESS 필수)
 // 결과(주소·tx, 비밀 아님)는 deployments/<network>-vault.json.
@@ -44,7 +44,7 @@ if (!token) {
   tokenTx = await wallet.deployContract({ abi: testUsdcAbi, bytecode: testUsdcBytecode });
   token = (await wait(tokenTx, "TestUSDC 배포")).contractAddress!;
 }
-const company = env.COMPANY ?? "빈랩";
+const company = env.COMPANY ?? "커피의 신";
 const vaultTx = await wallet.deployContract({ abi: agentVaultAbi, bytecode: agentVaultBytecode, args: [admin, token, company] });
 const rc = await wait(vaultTx, "AgentVault 배포");
 const vault = rc.contractAddress!;
