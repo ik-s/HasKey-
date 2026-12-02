@@ -7,7 +7,7 @@ export class DocumentError extends Error {}
 export async function extract(bytes: Buffer): Promise<string> {
   if (bytes.length > PDF_LIMIT || bytes.subarray(0,5).toString() !== "%PDF-") throw new DocumentError("2 MiB 이하의 PDF가 필요합니다.");
   return new Promise((resolve,reject) => {
-    const worker = new Worker(new URL("./pdf-worker.mjs",import.meta.url), { workerData: bytes, resourceLimits: {maxOldGenerationSizeMb:128} });
+    const worker = new Worker(new URL("./pdf-worker.mjs",import.meta.url), { workerData: bytes, env: {}, execArgv: [], resourceLimits: {maxOldGenerationSizeMb:128} });
     const timer = setTimeout(() => { reject(new DocumentError("PDF 분석 시간 초과")); void worker.terminate(); },12000);
     worker.once("message", m => {
       clearTimeout(timer);

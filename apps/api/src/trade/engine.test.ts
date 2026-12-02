@@ -82,6 +82,16 @@ describe.sequential("document payment workflow", {timeout:120000}, () => {
     expect((await e.evidence()).filter(x=>x.name==="ExternalAuthorized")).toHaveLength(1);
     expect(v.payments[1]!.hspTx).toBeUndefined();
   });
+  it("records the rejection even when Guardian is unavailable",async () => {
+    const e=m.engine;
+    await e.run("reset"); await e.run("start");
+    const {vault,accounts}=m.chain();
+    await vault.as(accounts.admin).setGuardian("0x0000000000000000000000000000000000000000");
+    await e.upload("mismatch","invoice.pdf"); await e.propose(); await e.decide();
+    const v=await e.view();
+    expect(v.documents!["PAY-001"]!.execution).toMatchObject({freeze:"failed",hspCalled:false,hspSubmitted:"no"});
+    expect(v.agents[0]!.chainStatus).toBe("ACTIVE");
+  });
   it("blocks an altered HSP typed chain on the direct normal-invoice path",async () => {
     const e=m.engine; await e.run("reset"); await e.run("start");
     const doc=(await e.view()).documents!["PAY-001"]!;
