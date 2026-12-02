@@ -145,7 +145,7 @@ export function PaymentDetails({ row, supplier, open, incident }: { row: Payment
     <section><h3>관련 거래 및 증빙</h3><Fields items={[
       ['관련 거래 기록', <button className="row-link" onClick={() => open({ type: 'contract', id: row.contractId })}>{row.contractId} · 계약 조건 <ArrowUpRight size={13} /></button>],
       ['HSP Payment ID', row.reference ?? '해당 없음'], ['트랜잭션 해시', row.hspTx?.url ? <a href={row.hspTx.url} target="_blank" rel="noreferrer">{row.hspTx.hash}</a> : row.hspTx?.hash ?? '정산 트랜잭션 미확인'], ['정산 증빙', row.evidence],
-      ...(row.txs ?? []).map(tx=>[tx.label,tx.url ? <a href={tx.url} target="_blank" rel="noreferrer">{tx.hash}</a> : tx.hash] as [string,ReactNode]),
+      ...(row.txs ?? []).map(tx=>[tx.label,tx.url?.startsWith('https://') ? <a href={tx.url} target="_blank" rel="noreferrer">{tx.hash}</a> : tx.hash] as [string,ReactNode]),
       ...(row.scenarioAmount === undefined ? [] : [['시나리오 정산액', money(row.scenarioAmount)] as [string, ReactNode]]),
       ...(!supplier && row.incidentId ? [['관련 보안 사고', <button className="row-link" onClick={incident}>{row.incidentId} <ArrowUpRight size={13} /></button>] as [string, ReactNode]] : []),
     ]} /></section>
