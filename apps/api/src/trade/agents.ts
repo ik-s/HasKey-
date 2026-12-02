@@ -131,7 +131,7 @@ export class BuyerAgent {
    *   3. fundAgent: 금고가 이 한 건 금액만 Agent 키로 보낸다 (금고가 한도를 다시 강제)
    *   4. HSP prepare → 서명할 typed data의 받는 사람·금액이 청구서와 같은지 → 서명 → 제출
    */
-  async pay(inv: Signed<Invoice>, approved: Request): Promise<PayOutcome> {
+  async pay(inv: Signed<Invoice>, approved: Request, mandateId: number): Promise<PayOutcome> {
     const i = inv.body;
     const pre: string[] = [];
     if (!(await verifySigned(inv, this.supplierAgent))) pre.push("INVOICE_NOT_FROM_SUPPLIER");
@@ -161,6 +161,9 @@ export class BuyerAgent {
       if (!sameAddress(facts.token,approved.token)) mismatch.push("ASSET_MISMATCH");
       if (facts.chainId !== approved.chainId) mismatch.push("CHAIN_MISMATCH");
       if (prepared.payment_request_id !== i.payment_request_id || prepared.flow_id !== i.flow_id) mismatch.push("HSP_ORDER_MISMATCH");
+      const [mandate, head] = await Promise.all([this.vault.mandate(),this.vault.head()]);
+      if (mandate?.id !== mandateId || mandate.status !== "ACTIVE" || mandate.expires_at <= head.unix ||
+          !sameAddress(mandate.agent,this.address)) mismatch.push("PERMISSION_REVOKED");
       if (mismatch.length) return { kind: "blocked", stage: "pre-sign", reasons: mismatch, tx: fund };
       const signature = await keySigner(this.key).signTypedData(prepared.typed_data);
       const sub = await this.hsp.finalizeAndSubmit(prepared, signature);

@@ -1,4 +1,4 @@
-import { Worker } from "node:worker_threads";
+import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { digestPdf } from "./verifier.js";
 import { Document, address, units } from "./records.js";
@@ -7,16 +7,20 @@ export class DocumentError extends Error {}
 export async function extract(bytes: Buffer): Promise<string> {
   if (bytes.length > PDF_LIMIT || bytes.subarray(0,5).toString() !== "%PDF-") throw new DocumentError("2 MiB 이하의 PDF가 필요합니다.");
   return new Promise((resolve,reject) => {
-    const worker = new Worker(new URL("./pdf-worker.mjs",import.meta.url), { workerData: bytes, env: {}, execArgv: [], resourceLimits: {maxOldGenerationSizeMb:128} });
-    const timer = setTimeout(() => { reject(new DocumentError("PDF 분석 시간 초과")); void worker.terminate(); },12000);
-    worker.once("message", m => {
-      clearTimeout(timer);
-      void worker.terminate();
-      if (typeof m.text === "string" && m.text.trim()) resolve(m.text);
-      else reject(new DocumentError(m.error ?? "추출된 본문이 없습니다."));
+    const child = fork(new URL("./pdf-worker.mjs",import.meta.url),[],{
+      env:{},execArgv:["--max-old-space-size=128"],serialization:"advanced",silent:true
     });
-    worker.once("error", () => { clearTimeout(timer); reject(new DocumentError("PDF 분석 실패")); });
-    worker.once("exit", () => { clearTimeout(timer); reject(new DocumentError("PDF 분석기가 종료됐습니다.")); });
+    const timer = setTimeout(() => { reject(new DocumentError("PDF 분석 시간 초과")); child.kill(); },12000);
+    child.once("message", (message: unknown) => {
+      clearTimeout(timer);
+      child.kill();
+      const m = message as {text?:string;error?:string};
+      if (typeof m?.text === "string" && m.text.trim()) resolve(m.text);
+      else reject(new DocumentError(m?.error ?? "추출된 본문이 없습니다."));
+    });
+    child.once("error", () => { clearTimeout(timer); reject(new DocumentError("PDF 분석 실패")); });
+    child.once("exit", () => { clearTimeout(timer); reject(new DocumentError("PDF 분석기가 종료됐습니다.")); });
+    child.send(bytes,error=>{if(error){clearTimeout(timer);child.kill();reject(new DocumentError("PDF 전송 실패"));}});
   });
 }
 export async function analyze(bytes: Buffer, filename: string, tradeId: string) {

@@ -92,6 +92,20 @@ describe.sequential("document payment workflow", {timeout:120000}, () => {
     expect(v.documents!["PAY-001"]!.execution).toMatchObject({freeze:"failed",hspCalled:false,hspSubmitted:"no"});
     expect(v.agents[0]!.chainStatus).toBe("ACTIVE");
   });
+  it("rechecks the mandate if it changes during payment preparation",async () => {
+    const e=m.engine; await e.run("reset"); await e.run("start");
+    await e.upload("normal","invoice.pdf"); await e.propose(); await e.decide();
+    const {vault,hsp,accounts}=m.chain(), prepare=hsp.preparePayment.bind(hsp);
+    vi.spyOn(hsp,"preparePayment").mockImplementationOnce(async (flow,payer) => {
+      const prepared=await prepare(flow,payer);
+      await vault.as(accounts.guardian).freeze("administrative hold");
+      return prepared;
+    });
+    const submit=vi.spyOn(hsp,"finalizeAndSubmit");
+    await e.run("settle");
+    expect((await e.view()).payments[0]!.reasonCodes).toContain("PERMISSION_REVOKED");
+    expect(submit).not.toHaveBeenCalled();
+  });
   it("blocks an altered HSP typed chain on the direct normal-invoice path",async () => {
     const e=m.engine; await e.run("reset"); await e.run("start");
     const doc=(await e.view()).documents!["PAY-001"]!;
