@@ -1,0 +1,17 @@
+{
+  "name": "@offchase/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "demo": "tsx scripts/demo.ts"
+  },
+  "dependencies": {
+    "@offchase/core": "workspace:*",
+    "@offchase/hashkey-vault": "workspace:*",
+    "@offchase/hsp-adapter": "workspace:*",
+    "viem": "2.58.8"
+  }
+}

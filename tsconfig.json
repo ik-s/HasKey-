@@ -18,6 +18,8 @@
     "chains/*/*/src/**/*.ts",
     "chains/*/*/scripts/**/*.ts",
     "packages/*/src/**/*.ts",
-    "packages/*/scripts/**/*.ts"
+    "packages/*/scripts/**/*.ts",
+    "apps/api/src/**/*.ts",
+    "apps/api/scripts/**/*.ts"
   ]
 }

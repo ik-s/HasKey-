@@ -1,0 +1,11 @@
+{
+  "name": "@offchase/hsp-adapter",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@offchase/core": "workspace:*"
+  }
+}
