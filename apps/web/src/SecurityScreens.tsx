@@ -48,7 +48,7 @@ export function Dashboard({ view, go, open }: { view: SecurityView; go: (path: s
   const confirmed = view.payments.filter((row) => row.moved !== null)
   const received = confirmed.reduce((total, row) => total + (row.moved ?? 0), 0)
   const incident = view.incident
-  return <><PageHeading title="대시보드">{supplier ? '원두종결에 지급될 결제와 정산 증빙을 확인하세요.' : 'AI Agent는 속을 수 있어도, 기업의 자금까지 속아서는 안 됩니다.'}</PageHeading>
+  return <><PageHeading title="대시보드" />
     <Metrics items={supplier ? [['결제 진행 금액', <Amount value={pending} />], ['모의 수취 확인', <Amount value={settled} />], ['확인된 실제 수취', <Amount value={confirmed.length ? received : null} />]] : [
       ['연결된 Agent', `${view.agents.filter((agent) => agent.connected).length}명`], ['결제 대기 금액', <Amount value={pending} />],
       ['차단된 결제 요청액', <Amount value={blocked} />], ['조사 중인 보안 사고', `${incident && !incident.reviewedAt ? 1 : 0}건`],

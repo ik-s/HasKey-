@@ -104,7 +104,7 @@ function Workspace({ api }: { api: SecurityApi }) {
     return <Panel key="agent" title={`${agent.name} · 결제 권한`} kind="drawer" close={close}><AgentDetails agent={agent} rows={payments.filter((row) => row.agentId === agent.id)} revoke={() => setOverlay({ type: 'revoke', id: agent.id })} open={open} /></Panel>
   }
 
-  return <AppShell section={page.startsWith('/trades') ? '/payments' : page.startsWith('/incidents') ? '/incidents' : page} network={view?.network ?? api.network} hspMode={view?.hspMode} actor={view?.company ?? 'buyer'} go={go}>
+  return <AppShell section={page.startsWith('/trades') ? '/payments' : page.startsWith('/incidents') ? '/incidents' : page} actor={view?.company ?? 'buyer'} go={go}>
     {readError && <div className="load-error" role="alert">{readError}<button className="button compact" onClick={() => setRevision((value) => value + 1)}>다시 시도</button></div>}
     {actionError && overlay?.type !== 'revoke' && overlay?.type !== 'report' && !supplier && <div className="load-error" role="alert">{actionError}</div>}
     {showPage()}{showOverlay()}
