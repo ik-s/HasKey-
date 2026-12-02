@@ -10,8 +10,9 @@ import { join } from "node:path";
 import type { Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
-const BASE = ["DEPLOYER_PRIVATE_KEY", "BUYER_AGENT_KEY", "BUYER_AGENT_KEY_2", "SUPPLIER_AGENT_KEY", "ADMIN_PRIVATE_KEY"];
+const BASE = ["DEPLOYER_PRIVATE_KEY", "BUYER_AGENT_KEY", "BUYER_AGENT_KEY_2", "SUPPLIER_AGENT_KEY", "ADMIN_PRIVATE_KEY", "VERIFIER_KEY"];
 // ADMIN_PRIVATE_KEY: 서버가 관리자 서명을 대신할 때만 쓴다 (MetaMask로 가면 쓰지 않음)
+// VERIFIER_KEY: 오프체인 검증 서비스. 금고 가디언(동결만 가능) + EvidenceRegistry 등록 키
 const user = process.env.USER!;
 
 const get = (n: string): string | undefined => {

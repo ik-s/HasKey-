@@ -1,0 +1,16 @@
+{
+  "payment_id": "PAY-HSP-001",
+  "chain_id": 11155111,
+  "token": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+  "payer": "0x88Ff2202742Fd214B65E71fcFeca77104EbDfda4",
+  "pay_to": "0x1410e3FF2C328baFE3c7fb5aCAd5c92E0B9bb578",
+  "amount": "1",
+  "token_total_raw": "1000201",
+  "flow_id": "9559c3a2-3e49-413b-8ad4-9cda44817df2",
+  "payment_request_id": "PAY-HSP-001",
+  "hsp_status": "payment-safe",
+  "attribution_verified": true,
+  "tx_hash": "0x47b174c54c33d1c739d2eec8197d36c4f777cdbe348f455613e528d6a051cb45",
+  "tx_url": "https://sepolia.etherscan.io/tx/0x47b174c54c33d1c739d2eec8197d36c4f777cdbe348f455613e528d6a051cb45",
+  "at": "2026-12-02T18:56:30.643Z"
+}

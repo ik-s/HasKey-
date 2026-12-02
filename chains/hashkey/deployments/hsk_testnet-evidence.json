@@ -1,0 +1,15 @@
+{
+  "contract": "EvidenceRegistry",
+  "network": "hsk_testnet",
+  "chain_id": 133,
+  "address": "0x1168791188fa45e70e8228455e400784ee67dea1",
+  "owner": "0x20F07Bef0126045643Ee1FF9a4b810450C17B971",
+  "registrars": [
+    "0x350ebE1BD651cb00aB32766d0D7Df0f9D6172907"
+  ],
+  "tx_hash": "0x4c7b864313c3083878dadc23fbd7483259af4ee783f5314260141c97338d1fa3",
+  "block": 36521612,
+  "deployer": "0x161761D5ac11cA2eB684d021E94A3bACaA754C43",
+  "deployed_at": "2026-12-02T16:44:42.588Z",
+  "explorer": "https://testnet-explorer.hskchain.net/tx/0x4c7b864313c3083878dadc23fbd7483259af4ee783f5314260141c97338d1fa3"
+}
