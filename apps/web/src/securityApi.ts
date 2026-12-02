@@ -1,7 +1,9 @@
 import type { Activity, Label } from './apiClient'
 
+import type { DocumentCaseView, TxLink } from '../../../packages/core/src/security'
+export type { DocumentCaseView }
 export type Company = 'buyer' | 'supplier'
-export const companies = { buyer: '빈랩', supplier: '생두 공급사' } as const
+export const companies = { buyer: '커피의 신', supplier: '원두종결' } as const
 export type Scenario = 'reset' | 'start' | 'detect' | 'attempt' | 'replace' | 'settle' | 'retry'
 export type PaymentState = 'pending' | 'checking' | 'submitted' | 'settled' | 'blocked' | 'failed' | 'review'
 export type IntegrationMethod = 'API' | 'SDK'
@@ -28,6 +30,8 @@ export type Agent = {
 }
 
 export type Payment = {
+  hspTx?: TxLink
+  txs?: (TxLink & { label: string })[]
   id: string
   tradeId: string
   contractId: string
@@ -78,6 +82,10 @@ export type SecurityTrade = {
 }
 
 export type SecurityView = {
+  mode?: string
+  network?: string
+  hspMode?: string
+  documents?: Record<string,DocumentCaseView>
   company: Company
   trade: SecurityTrade
   agents: Agent[]
@@ -87,7 +95,7 @@ export type SecurityView = {
 }
 
 export type SecurityApi = {
-  mode: 'mock'
+  mode: 'mock' | 'api'
   network: string
   read(scope: 'workspace' | 'operator'): Promise<SecurityView>
   run(scenario: Scenario): Promise<void>

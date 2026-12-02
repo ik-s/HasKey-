@@ -276,3 +276,16 @@ tbody tr:hover { background: #fbfcff; }
   .page-heading { flex-wrap: wrap; }
 }
 @media (max-width: 470px) { .detail-aside { grid-template-columns: minmax(0, 1fr); } }
+.evidence-body {display:grid;gap:1rem;min-width:0}
+.evidence-body label,.document-actions label {display:grid;gap:.35rem;font-weight:600}
+.evidence-body select,.evidence-body input,.document-actions input {max-width:100%;min-width:0}
+.evidence-body summary {cursor:pointer;font-weight:600}
+.evidence-body pre,.evidence-body dd,.evidence-body p,.compare td,.fields dd {overflow-wrap:anywhere}
+.evidence-body pre {white-space:pre-wrap;max-height:24rem;overflow:auto}
+.compare {table-layout:fixed;width:100%;font-size:.85rem}
+.compare th,.compare td {padding:.55rem;text-align:left;vertical-align:top}
+.compare th:first-child {width:18%}
+.compare caption {text-align:left;font-weight:700;margin:.4rem 0}
+.compare .mismatch {color:#a32428;font-weight:700;background:#fff1ee}
+.document-actions {display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;padding:1rem}
+.evidence-body .document-actions {padding:0}

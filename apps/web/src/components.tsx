@@ -18,8 +18,8 @@ export function Badge({ text, tone, loading = false }: Label & { loading?: boole
 
 export function Logo() { return <div className="brand"><span className="brand-mark"><ArrowUpRight size={21} strokeWidth={2.7} /></span>HasKey?</div> }
 
-export function AppShell({ children, section, network, actor, go }: {
-  children: ReactNode; section: string; network: string; actor: Company; go: (path: string) => void
+export function AppShell({ children, section, network, hspMode, actor, go }: {
+  children: ReactNode; section: string; network: string; hspMode?: string; actor: Company; go: (path: string) => void
 }) {
   const [menu, setMenu] = useState(false)
   const menus = actor === 'buyer' ? navItems : navItems.filter((item) => item.path === '/' || item.path === '/payments')
@@ -30,10 +30,10 @@ export function AppShell({ children, section, network, actor, go }: {
     <nav aria-label="업무 관리">{menus.map(({ label, path, icon: Icon }) => <a key={path} href={path} aria-current={section === path ? 'page' : undefined} onClick={(event) => {
       if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); go(path); setMenu(false) }
     }}><Icon size={18} />{label}</a>)}</nav>
-    <footer className="sidebar-footer"><div className="chain-icon"><Globe2 size={17} /></div><div><strong>{network}</strong><small>시뮬레이션 환경</small></div></footer>
+    <footer className="sidebar-footer"><div className="chain-icon"><Globe2 size={17} /></div><div><strong>{network}</strong><small>금고 네트워크</small></div></footer>
   </aside><div className="main-shell">
     <header className="topbar"><span>{companies[actor]} <ChevronRight size={14} /> <strong>{menus.find((item) => item.path === section)?.label}</strong></span>
-      <div className="network"><span className="network-name"><Globe2 size={15} />{network}</span><Badge text="Mock · 실결제 없음" tone="blue" /></div>
+      <div className="network"><span className="network-name"><Globe2 size={15} />{network}</span><Badge text={hspMode === "mock" ? "Mock HSP · 실결제 없음" : hspMode === "mcp" ? "HSP 연결" : "연결 확인 중"} tone="blue" /></div>
     </header><main id="main-content" className="content">{children}</main>
   </div></div>
 }
