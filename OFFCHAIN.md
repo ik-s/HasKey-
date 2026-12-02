@@ -20,7 +20,7 @@ JSON 키를 정렬한 canonical JSON의 UTF-8 바이트로 Keccak-256을 계산�
 
 `pnpm --filter @offchase/api exec tsx scripts/verify.ts bundle.json trusted-config.json [original.pdf]`는 서비스 DB 없이 실행한다. 신뢰 파일에 조직이 **별도 배포한** buyer(원계약 서명 Agent), supplier, authority(정책 승인자), verifier(판단 서명자), agents(Agent ID → 주소), vault, vaultChain을 지정한다. vaultRpc와 settlementRpc는 선택 사항이다. 신뢰 주소를 업로드 파일에서 가져오면 안 된다. 종료 코드 0은 VERIFIED에만 해당한다. 원본 미제공은 not-run이다. 거부 판단도 검증할 수 있다. 공개된 mock 키의 서명은 실제 조직의 신원 증명이 아니다.
 
-Registry ABI가 없어 기본 등록 상태는 UNANCHORED다. 팀에서 **체인 ID·주소·배포 블록·등록 및 조회 ABI·이벤트 정의·writer 권한**을 제공하면 RegistryAdapter를 TradeEngineDeps.registry에 연결한다. reader는 신뢰한 배포 주소의 성공 영수증, 블록과 등록 이벤트의 ID·결제 ID·해시를 대조해야 한다. 테스트용 reader는 단위 테스트에서만 사용한다. 온체인 등록 이전 조작, 기록 누락, 문서와 실제 모델 행동의 인과관계까지 보장하지 않는다. 권한 재계산에는 서명된 관측 스냅샷을 사용한다.
+로컬 데모는 Ganache에 EvidenceRegistry를 배포하고 최초 판단 및 각 후속 기록의 해시를 등록한다. 리셋하면 로컬 체인이 새로 시작된다. 라이브에서 HashKey 체인의 배포 주소와 배포 블록을 `EVIDENCE_REGISTRY_ADDRESS`, `EVIDENCE_REGISTRY_FROM_BLOCK`에 설정하고 등록 권한이 있는 계정의 키를 `EVIDENCE_REGISTRAR_KEY`로 전달한다. 별도 검증 CLI의 신뢰 파일에는 `registry` 객체에 `address`, `chainId`, `rpc`, `fromBlock`을 지정한다. 검증기는 Registry의 기록, 결제 참조, 등록 이벤트 및 성공 영수증을 대조한다. 라이브에서 Registry 미설정 상태는 UNANCHORED다. 온체인 등록 이전 조작, 기록 누락, 문서와 실제 모델 행동의 인과관계까지 보장하지 않는다. 권한 재계산에는 서명된 관측 스냅샷을 사용한다.
 
 ## 라이브 설정과 범위
 

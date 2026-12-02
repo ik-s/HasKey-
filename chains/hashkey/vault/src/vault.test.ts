@@ -139,3 +139,25 @@ describe("AgentVault external settlement (HSP on another chain)", { timeout: 60_
     expect((await vault.mandate())!.status).toBe("FROZEN");
   });
 });
+
+describe("AgentVault prompt injection (agent key not stolen, judgment misled)", { timeout: 60_000 }, () => {
+  it("Wallet B request is blocked and frozen; admin restores the same agent; Wallet A payment settles once", async () => {
+    const { vault, admin, agent, accounts } = await setup();
+    // injected invoice: same agent, same amount, different wallet
+    const r = await agent.authorizeExternal(accounts.attacker, "40", "PAY-001", 11155111);
+    expect(r.events.map((e) => e.name)).toEqual(["MandateFrozen", "Blocked"]);
+    expect(r.events[1]).toMatchObject({ reasons: ["PAYEE_NOT_ALLOWED"], frozen: true });
+    expect((await vault.info()).open_funding).toBeUndefined();
+    // the payment id was not consumed by the refused request
+    expect(await vault.check(accounts.supplier, "40", "PAY-001")).toEqual(["NOT_ACTIVE"]);
+    // recovery without replacing the agent
+    await admin.unfreeze();
+    const ok = await agent.authorizeExternal(accounts.supplier, "40", "PAY-001", 11155111);
+    expect(ok.events.map((e) => e.name)).toEqual(["ExternalAuthorized"]);
+    await agent.confirmHsp("PAY-001", "hsp-flow-1", "0x" + "ab".repeat(32));
+    // the same payment id cannot be paid twice
+    const dup = await agent.authorizeExternal(accounts.supplier, "40", "PAY-001", 11155111);
+    expect(dup.events[0]).toMatchObject({ name: "Blocked", reasons: ["DUPLICATE_REF"], frozen: false });
+    expect((await vault.mandate())!.status).toBe("ACTIVE");
+  });
+});

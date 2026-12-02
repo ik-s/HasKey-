@@ -30,6 +30,9 @@ describe.sequential("document payment workflow", {timeout:120000}, () => {
     expect(prepare).not.toHaveBeenCalled();
     first = await e.store.load(doc.evidenceIds[0]!);
     const second = await e.store.load(doc.evidenceIds[1]!);
+    expect(first.anchor).toMatchObject({mode:"onchain",chainId:31337,registry:m.chain().registry.address});
+    expect(await e.verify(first)).toMatchObject({status:"VERIFIED",decision:"REJECT",checks:{registryHash:"passed",registryEvent:"passed"}});
+    expect(await e.verify(second)).toMatchObject({status:"VERIFIED",checks:{vaultFreeze:"passed"}});
     expect(first.payload.execution.freeze).toBe("not-requested");
     expect(second.payload.previousHash).toBe(termsHash(first.payload));
     expect((await e.verify(second)).checks.vaultFreeze).toBe("passed");
@@ -38,7 +41,7 @@ describe.sequential("document payment workflow", {timeout:120000}, () => {
   it("replays downloaded evidence with external trust, detects edits and distinguishes missing PDF/chain",async () => {
     const e = m.engine, pdf = await e.store.original(first.payload.document.id);
     const report = await verifyBundle(first,e.trust,{},pdf);
-    expect(report).toMatchObject({status:"UNANCHORED",decision:"REJECT",checks:{originalPdf:"passed",decisionReplay:"passed"}});
+    expect(report).toMatchObject({status:"UNVERIFIABLE",decision:"REJECT",checks:{originalPdf:"passed",decisionReplay:"passed"}});
     expect((await e.verify(first)).checks.originalPdf).toBe("not-run");
     expect((await e.verify(first,Buffer.from("altered"))).status).toBe("INVALID");
     for (const change of [(b:Bundle)=>b.payload.request.body.payee=b.payload.contract.body.payee,
@@ -48,6 +51,12 @@ describe.sequential("document payment workflow", {timeout:120000}, () => {
       expect((await verifyBundle(copy,e.trust)).status).toBe("INVALID");
     }
     expect((await verifyBundle(first,{...e.trust,verifier:e.trust.supplier})).status).toBe("INVALID");
+    const chainTamper = structuredClone(first);
+    chainTamper.payload.request.body.amountUnits = "1";
+    expect((await e.verify(chainTamper)).status).toBe("TAMPERED");
+    const wrongReceipt = structuredClone(first);
+    wrongReceipt.anchor.tx = "0x" + "ff".repeat(32);
+    expect((await e.verify(wrongReceipt)).status).toBe("INVALID");
     const anchored = structuredClone(first), hash = anchored.seal.body.payloadHash;
     const addr = e.trust.vault, tx = "0x"+"ab".repeat(32);
     Object.assign(anchored.anchor,{mode:"onchain",chainId:31337,registry:addr,tx,block:20});

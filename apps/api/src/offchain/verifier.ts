@@ -24,7 +24,8 @@ export function evaluate(c: Contract, p: Policy, r: Request, s: Snapshot, validS
 // A live implementation must derive its address, ABI, chain and event decoder from operator configuration.
 export interface RegistryReader {
   address: string; chainId: number;
-  lookup(evidenceId: string): Promise<{ hash: string; paymentId: string; tx: string; block: number } | null>;
+  explorerTx?: string;
+  lookup(evidenceId: string, paymentId: string): Promise<{ hash: string; paymentId: string; tx: string; block: number } | null>;
   confirmedEvent(record: NonNullable<Awaited<ReturnType<RegistryReader["lookup"]>>>, evidenceId: string): Promise<boolean>;
 }
 export interface RegistryAdapter extends RegistryReader {
@@ -65,16 +66,21 @@ export async function verifyBundle(input: unknown, trust: Trust, readers: Eviden
   checks.originalPdf = pdf ? (digestPdf(pdf) === b.document.sha256 ? "passed" : "failed") : "not-run";
   checks.registryHash = checks.registryEvent = "not-run";
   let status = anchor.mode === "unconfirmed" ? "UNVERIFIABLE" : "UNANCHORED";
+  let registration: { chainId:number; registry:string; tx:string; block:number; url?:string } | undefined;
   if (readers.registry) {
     const registry = readers.registry;
     try {
-      const record = await registry.lookup(b.id);
+      const record = await registry.lookup(b.id,request.paymentId);
       if (record) {
         check("registryHash",record.hash === payloadHash);
         check("registryEvent",anchor.mode === "onchain" && same(anchor.registry ?? "", registry.address) &&
           anchor.chainId === registry.chainId && anchor.tx === record.tx && anchor.block === record.block &&
           record.paymentId === request.paymentId && await registry.confirmedEvent(record,b.id));
         status = record.hash !== payloadHash ? "TAMPERED" : "VERIFIED";
+        if (status === "VERIFIED" && checks.registryEvent === ("passed" as Check)) {
+          registration = {chainId:registry.chainId,registry:registry.address,tx:record.tx,block:record.block,
+            url:registry.explorerTx?.startsWith("https://") ? registry.explorerTx + record.tx : undefined};
+        }
       } else if (anchor.mode === "onchain") check("registryEvent",false);
     } catch { status = "UNVERIFIABLE"; }
   } else if (anchor.mode === "onchain") status = "UNVERIFIABLE";
@@ -86,5 +92,5 @@ export async function verifyBundle(input: unknown, trust: Trust, readers: Eviden
     if (needed && !reader && status === "VERIFIED") status = "UNVERIFIABLE";
   }
   if (Object.values(checks).includes("failed") && status !== "TAMPERED") status = "INVALID";
-  return { status, checks, payloadHash, declaredHash: anchor.hash, decision: decision.result };
+  return { status, checks, payloadHash, declaredHash: anchor.hash, decision: decision.result, registration };
 }
