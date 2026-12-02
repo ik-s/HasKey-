@@ -82,8 +82,17 @@ describe.sequential("document payment workflow", {timeout:120000}, () => {
     await e.propose(); await e.decide();
     const before = (await e.view()).documents!["PAY-002"]!;
     expect(before.decision?.result).toBe("APPROVE");
+    const hsp = m.chain().hsp;
+    const prepare = hsp.preparePayment.bind(hsp);
+    vi.spyOn(hsp,"preparePayment").mockImplementationOnce(async (flow,payer) => {
+      const prepared = await prepare(flow,payer);
+      delete prepared.payment_request_id;
+      return prepared;
+    });
+    const order = vi.spyOn(hsp,"getOrder");
     const concurrent = await Promise.allSettled([e.run("settle"),e.run("settle")]);
     expect(concurrent.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+    expect(order).toHaveBeenCalledOnce();
     await e.run("retry");
     const v = await e.view("operator");
     expect(v.demo.duplicateRejected).toBe(true);
