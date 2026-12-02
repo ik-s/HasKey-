@@ -5,11 +5,13 @@
   "type": "module",
   "exports": {
     ".": "./src/vault.ts",
+    "./evidence": "./src/evidence.ts",
     "./testchain": "./src/vault-testchain.ts"
   },
   "scripts": {
     "build:abi": "tsx scripts/compile-vault.ts",
     "deploy": "tsx scripts/deploy-vault.ts",
+    "deploy:evidence": "tsx scripts/deploy-evidence.ts",
     "keys:new": "tsx scripts/new-keys.ts",
     "keys:addresses": "tsx scripts/addresses.ts"
   },

@@ -8,7 +8,7 @@ import { network } from "./networks.js";
 const net = network();
 const pub = createPublicClient({ transport: http(net.rpc) });
 const admin = process.env.ADMIN_ADDRESS?.toLowerCase();
-const names = ["DEPLOYER_PRIVATE_KEY", "BUYER_AGENT_KEY", "BUYER_AGENT_KEY_2", "SUPPLIER_AGENT_KEY", "ADMIN_PRIVATE_KEY"];
+const names = ["DEPLOYER_PRIVATE_KEY", "BUYER_AGENT_KEY", "BUYER_AGENT_KEY_2", "SUPPLIER_AGENT_KEY", "ADMIN_PRIVATE_KEY", "VERIFIER_KEY"];
 console.log(`${net.label} (${net.chainId})`);
 for (const n of names) {
   let k: string;

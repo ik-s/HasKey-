@@ -2,14 +2,14 @@
   "contract": "AgentVault",
   "network": "hsk_testnet",
   "chain_id": 133,
-  "address": "0x53d90bb68d40e8eb3af797cbc99ada708fc2e60a",
-  "token": "0x85906cacf1d073fde8d3067d1deb53ada69cc23e",
+  "address": "0x9970a2d1320e5758135ef6904a59ac8017e25d9f",
+  "token": "0x0dc92faa4a5b5b17cf0ddd61e9b005375a7a2f3d",
   "admin": "0x20F07Bef0126045643Ee1FF9a4b810450C17B971",
-  "company": "빈랩",
-  "tx_hash": "0x6a72b2a9d67549a531ea2b89b6073d38d591d49f266fc062a98e460d1f90397e",
-  "token_tx_hash": "0x9796e042061e1e0de70c1db3f07990df2880deddc0f41cd05eb64ca5e56ecc52",
-  "block": 36465806,
+  "company": "커피의 신",
+  "tx_hash": "0xfb014c95e2b44adde402c0ffbc63ea58b84ae18b1f7064bb1a35343222b5505a",
+  "token_tx_hash": "0xe9cad8844234fb76168295486ccaa499f4d50379d9bd9082bf57da0849ecfafd",
+  "block": 36521648,
   "deployer": "0x161761D5ac11cA2eB684d021E94A3bACaA754C43",
-  "deployed_at": "2026-12-01T09:44:44.817Z",
-  "explorer": "https://testnet-explorer.hskchain.net/tx/0x6a72b2a9d67549a531ea2b89b6073d38d591d49f266fc062a98e460d1f90397e"
+  "deployed_at": "2026-12-02T16:45:58.288Z",
+  "explorer": "https://testnet-explorer.hskchain.net/tx/0xfb014c95e2b44adde402c0ffbc63ea58b84ae18b1f7064bb1a35343222b5505a"
 }
