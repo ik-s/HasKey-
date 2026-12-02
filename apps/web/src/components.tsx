@@ -3,7 +3,8 @@ import { ArrowUpRight, Box, ChevronRight, CircleAlert, CircleCheck, CircleMinus,
 import type { Label } from './apiClient'
 import { companies, type Company } from './securityApi'
 
-export const money = (value: number) => `${value.toLocaleString('en-US')} USDC`
+export const formatAmount = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 6 })
+export const money = (value: number) => `${formatAmount(value)} USDC`
 export const navItems = [
   { label: '대시보드', path: '/', icon: LayoutDashboard },
   { label: 'Agent 연동', path: '/agents', icon: KeyRound },
@@ -18,8 +19,8 @@ export function Badge({ text, tone, loading = false }: Label & { loading?: boole
 
 export function Logo() { return <div className="brand"><span className="brand-mark"><ArrowUpRight size={21} strokeWidth={2.7} /></span>HasKey?</div> }
 
-export function AppShell({ children, section, actor, go }: {
-  children: ReactNode; section: string; actor: Company; go: (path: string) => void
+export function AppShell({ children, section, actor, go, environment }: {
+  children: ReactNode; section: string; actor: Company; go: (path: string) => void; environment?: string
 }) {
   const [menu, setMenu] = useState(false)
   const menus = actor === 'buyer' ? navItems : navItems.filter((item) => item.path === '/' || item.path === '/payments')
@@ -32,6 +33,7 @@ export function AppShell({ children, section, actor, go }: {
     }}><Icon size={18} />{label}</a>)}</nav>
   </aside><div className="main-shell">
     <header className="topbar"><span>{companies[actor]} <ChevronRight size={14} /> <strong>{menus.find((item) => item.path === section)?.label}</strong></span>
+      {environment && <Badge text={environment} tone="blue" />}
     </header><main id="main-content" className="content">{children}</main>
   </div></div>
 }

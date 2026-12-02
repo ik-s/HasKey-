@@ -5,7 +5,8 @@ import { Document, address, units } from "./records.js";
 export const PDF_LIMIT = 2 * 1024 * 1024;
 export class DocumentError extends Error {}
 export async function extract(bytes: Buffer): Promise<string> {
-  if (bytes.length > PDF_LIMIT || bytes.subarray(0,5).toString() !== "%PDF-") throw new DocumentError("2 MiB 이하의 PDF가 필요합니다.");
+  if (bytes.length > PDF_LIMIT) throw new DocumentError("2 MiB 이하의 청구서 PDF를 선택하세요.");
+  if (bytes.subarray(0,5).toString() !== "%PDF-") throw new DocumentError("파일 형식을 읽을 수 없습니다. 청구서 PDF를 선택하세요.");
   return new Promise((resolve,reject) => {
     const child = fork(new URL("./pdf-worker.mjs",import.meta.url),[],{
       env:{},execArgv:["--max-old-space-size=128"],serialization:"advanced",silent:true

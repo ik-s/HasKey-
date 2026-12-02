@@ -4,9 +4,13 @@ class ApiError extends Error {
   constructor(message:string,readonly code:string,readonly details?:import('./adminWallet').WalletAction){super(message)}
 }
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch('/api/' + path, { cache: 'no-store', ...options })
-  const data = await res.json()
-  if (!res.ok) throw new ApiError(data.error?.message ?? 'API 오류 ' + res.status,data.error?.code,data.error?.details)
+  const res = await fetch('/api/' + path, { cache: 'no-store', ...options }).catch(() => {
+    throw new ApiError('결제 보안 API에 연결할 수 없습니다. 다시 시도하세요.','NETWORK')
+  })
+  const data = await res.json().catch(() => {
+    throw new ApiError('결제 보안 API의 응답을 읽지 못했습니다. 다시 시도하세요.','INVALID_RESPONSE')
+  })
+  if (!res.ok) throw new ApiError(data?.error?.message ?? 'API 오류 ' + res.status,data?.error?.code,data?.error?.details)
   return data as T
 }
 export async function post(path: string, body: unknown = {}) {

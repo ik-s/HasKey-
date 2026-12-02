@@ -98,7 +98,11 @@ describe.sequential("document payment workflow", {timeout:120000}, () => {
     expect(v.demo.duplicateRejected).toBe(true);
     expect(v.documents!["PAY-002"]!.execution).toMatchObject({mode:"mock",settlement:"mock",actualUnits:"0",hspSigned:"yes",hspSubmitted:"yes"});
     expect((await e.evidence()).filter(x=>x.name==="ExternalAuthorized")).toHaveLength(1);
+    expect(v.payments[1]).toMatchObject({ state: "settled", hspOrderCreated: true, moved: 0, scenarioAmount: v.trade.amount });
     expect(v.payments[1]!.hspTx).toBeUndefined();
+    const settlement = v.payments[1]?.history.find(entry => entry.id === "settle");
+    expect(settlement).toMatchObject({ title: "모의 정산 완료" });
+    expect(settlement?.description).toContain("실제 지급 0 USDC");
   });
   it("records the rejection even when Guardian is unavailable",async () => {
     const e=m.engine;
@@ -132,5 +136,16 @@ describe.sequential("document payment workflow", {timeout:120000}, () => {
     m.chain().hsp.tamper = p => {p.typed_data.domain.chainId=1;};
     await e.run("settle");
     expect((await e.view()).payments[0]).toMatchObject({state:"blocked",reasonCodes:["CHAIN_MISMATCH"],moved:null});
+  });
+  it("shows metadata registration without an active connection or vault mandate", async () => {
+    const e = m.engine;
+    const identifier = "existing-buying-agent";
+    await e.connect({
+      identifier, name: "구매 Agent", method: "API", counterparty: "원두종결", limit: 150, token: "USDC",
+      expires: new Date(Date.now() + 86400000).toISOString(),
+    });
+    const agent = (await e.view()).agents.find(row => row.identifier === identifier);
+    expect(agent).toMatchObject({ integrationStatus: "registered", connected: false, active: false, status: { text: "권한 미부여" } });
+    expect(agent?.mandateId).toBeUndefined();
   });
 });

@@ -601,7 +601,7 @@ export class TradeEngine {
     p.evidence = mockHsp
       ? `금고 승인·HSP 결제 ID 기록(체인) · HSP 정산은 Mock · 실제 지급 0 USDC`
       : `금고 승인 · HSP ${q.hsp_status} · ${p.amount} USDC 수취 확인 · 금고에 HSP 결제 ID 기록`;
-    p.history.push(this.act("settle", "공급 Agent 정산 확인", `HSP ${q.hsp_status} · ${p.amount} USDC 수취 확인 · 금고에 HSP 결제 ID 기록`, COMPANIES.supplier, "green", c));
+    p.history.push(this.act("settle", mockHsp ? "모의 정산 완료" : "공급 Agent 정산 확인", p.evidence, COMPANIES.supplier, "green", c));
     await p.guard!.follow({settlement:mockHsp ? "mock" : "confirmed",actualUnits:baseUnits(p.moved),settlementTx:p.hspTx ?? null});
     this.advance(9);
   }
@@ -720,7 +720,19 @@ export class TradeEngine {
     const t = this.t;
     const [info, head] = await Promise.all([this.vault.info(), this.vault.head()]);
     const mandates = new Map<number, MandateView>();
-    for (const a of s.agents) if (a?.mandateId) mandates.set(a.mandateId, (await this.vault.mandate(a.mandateId))!);
+    for (const a of s.agents) {
+      if (!a?.mandateId) continue;
+      const mandate = await this.vault.mandate(a.mandateId);
+      if (mandate) mandates.set(a.mandateId, mandate);
+    }
+    const permissionLabel = (record?: AgentRec): Label => {
+      const mandate = record?.mandateId ? mandates.get(record.mandateId) : undefined;
+      if (mandate?.status === "REVOKED" || record?.revokedAt) return { text: "폐기됨", tone: "red" };
+      if (mandate?.status === "FROZEN") return { text: "동결", tone: "amber" };
+      if (mandate && mandate.expires_at <= head.unix) return { text: "만료", tone: "neutral" };
+      if (mandate?.status === "ACTIVE") return { text: "유효", tone: "green" };
+      return { text: record?.mandateId ? "권한 확인 필요" : "권한 미부여", tone: "neutral" };
+    };
     const buyerView = s.company === "buyer";
 
     const [title, next, available] = STEPS[s.phase]!;
@@ -742,25 +754,27 @@ export class TradeEngine {
         const history = s.log.filter((x) => x.recordId === id && x.record === "agent").map(strip);
         if (a.index === 0 && s.incident?.trigger) history.push({ id: "freeze", title: "탈취 키 자동 동결", description: labels(s.incident.trigger.reasons), tone: "amber", time: s.incident.detectedAt, actor: VAULT, tx: s.incident.trigger.tx });
         history.sort((x, y) => x.time.localeCompare(y.time));
-        const status: Label =
-          st === "REVOKED" || a.revokedAt ? { text: "폐기됨", tone: "red" } : st === "FROZEN" ? { text: "동결", tone: "amber" } : expired ? { text: "만료", tone: "neutral" } : { text: "유효", tone: "green" };
+        const status = permissionLabel(a);
         const ag: SecurityAgent = {
           id, company: "buyer", name: AGENT_NAMES[a.index], duty: "외부 결제 요청", identifier: id, method: "API", connected: true, version: ver,
-          status, active: !a.revokedAt && st === "ACTIVE" && !expired, limit: Number(t.maxPerPayment), token: "USDC", counterparty: COMPANIES.supplier,
+          integrationStatus: "simulated",
+          status, active: !a.revokedAt && st === "ACTIVE" && !expired, limit: Number(m?.max_per_payment ?? t.maxPerPayment), token: "USDC", counterparty: COMPANIES.supplier,
           expires: m ? new Date(m.expires_at * 1000).toISOString() : "", lastActivity: history.at(-1)?.time ?? a.connectedAt, history, address: a.address,
         };
         if (s.revocation?.id === id) ag.revokeState = s.revocation.status;
-        if (m) Object.assign(ag, { mandateId: m.id, chainStatus: m.status, dailyCap: Number(m.daily_cap), totalCap: Number(m.total_cap), spent: Number(m.spent), blockedAttempts: m.blocked });
+        if (a.mandateId) ag.mandateId = a.mandateId;
+        if (m) Object.assign(ag, { chainStatus: m.status, dailyCap: Number(m.daily_cap), totalCap: Number(m.total_cap), spent: Number(m.spent), blockedAttempts: m.blocked });
         agents.push(ag);
       }
       s.custom.forEach((c, i) => {
         const history: SecurityActivity[] = [
-          { id: `${c.identifier}-connection`, title: "외부 Agent 연동 완료", description: `${c.method} · 금고 권한 미부여 (관리자 부여 필요)`, tone: "blue", time: c.at, actor: "커피의 신 개발자" },
+          { id: `${c.identifier}-connection`, title: "기존 Agent 정보 등록", description: `${c.method} · 연결 미확인 · 금고 권한 미부여`, tone: "blue", time: c.at, actor: "커피의 신 개발자" },
         ];
         if (c.revokedAt) history.push({ id: `${c.identifier}-revoke`, title: `권한 M${i + 1} 폐기`, description: "연동 해제", tone: "red", time: c.revokedAt, actor: ADMIN });
         const ag: SecurityAgent = {
-          ...c, id: c.identifier, company: "buyer", duty: "외부 결제 요청", version: `M${i + 1}`, connected: true, active: !c.revokedAt,
-          status: c.revokedAt ? { text: "폐기됨", tone: "red" } : { text: "유효", tone: "green" }, lastActivity: history.at(-1)!.time, history,
+          ...c, id: c.identifier, company: "buyer", duty: "외부 결제 요청", version: `M${i + 1}`, connected: false, active: false,
+          integrationStatus: c.revokedAt ? "disconnected" : "registered", status: { text: "권한 미부여", tone: "neutral" },
+          lastActivity: history.at(-1)!.time, history,
         };
         if (s.revocation?.id === c.identifier) ag.revokeState = s.revocation.status;
         agents.push(ag);
@@ -774,18 +788,16 @@ export class TradeEngine {
       .map((p) => {
         const ver = `G${p.agentIndex + 1}`;
         const a = s.agents[p.agentIndex];
-        const m = a?.mandateId ? mandates.get(a.mandateId) : undefined;
-        const revoked = a?.revokedAt || m?.status === "REVOKED";
         const row: SecurityPayment = {
           id: p.id, tradeId: TRADE_ID, contractId: CONTRACT_ID, agentId: AGENT_IDS[p.agentIndex],
           agentName: p.attack ? "탈취된 G1 키 (공격자)" : AGENT_NAMES[p.agentIndex],
           amount: Number(p.amount), moved: p.moved === undefined ? null : Number(p.moved),
-          requestedVersion: ver, currentVersion: `${ver} · ${revoked ? "폐기됨" : m?.status === "FROZEN" ? "동결" : "유효"}`,
+          requestedVersion: ver, currentVersion: `${ver} · ${permissionLabel(a).text}`,
           checkedPermission: p.checkedPermission,
           counterparty: p.attack ? "공격자 지갑" : buyerView ? COMPANIES.supplier : COMPANIES.buyer,
           state: p.state, signed: p.signed, submitted: p.submitted, hsp: p.hsp, evidence: p.evidence,
           history: buyerView ? p.history : [],
-          payee: p.payee, txs: p.txs,
+          payee: p.payee, txs: p.txs, hspOrderCreated: !!p.invoice?.body.flow_id,
         };
         if (buyerView && p.checkedAt) row.checkedAt = p.checkedAt;
         if (buyerView && p.contractCheck) row.contractCheck = p.contractCheck;
@@ -795,7 +807,7 @@ export class TradeEngine {
         }
         if (p.attack) row.attack = true;
         if (p.reference) row.reference = p.reference;
-        if (p.state === "settled") row.scenarioAmount = 1000;
+        if (p.state === "settled" && this.d.info.hspMode === "mock") row.scenarioAmount = Number(p.amount);
         if (p.hspTx) row.hspTx = ext?.explorerTx ? { hash: p.hspTx, url: ext.explorerTx + p.hspTx } : { hash: p.hspTx };
         if (buyerView && s.incident?.payments.includes(p.id)) row.incidentId = INCIDENT_ID;
         if (!buyerView && p.state === "blocked") row.evidence = "HSP 제출 전 차단";
@@ -821,7 +833,10 @@ export class TradeEngine {
       if (inc.trigger) incident.trigger = inc.trigger;
       incident.recommendations = this.recommend();
       if (a0?.revokedAt) incident.revokedAt = a0.revokedAt;
-      if (inc.reviewedAt) incident.reviewedAt = inc.reviewedAt;
+      if (inc.reviewedAt) {
+        incident.reviewedAt = inc.reviewedAt;
+        if (known.has("PAY-002") && !inc.payments.includes("PAY-002")) incident.recoveryPaymentId = "PAY-002";
+      }
     }
 
     // 활동 (최신순)

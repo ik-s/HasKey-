@@ -52,7 +52,8 @@ svg { flex-shrink: 0; vertical-align: middle; }
 .workspace-switch select { width: 100%; padding: 2px 0; border: 0; border-radius: 3px; color: var(--ink); background: transparent; font-size: 12px; font-weight: 680; }
 .main-shell { min-width: 0; }
 .topbar { min-height: 60px; display: flex; justify-content: space-between; align-items: center; padding: 8px 32px; border-bottom: 1px solid var(--border); background: #fff; gap: 12px; }
-.topbar > span { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; }
+.topbar > span:not(.badge) { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; }
+.topbar { gap: 8px; flex-wrap: wrap; }
 .topbar strong { color: var(--ink); }
 .content { max-width: 1536px; margin: 0 auto; padding: 29px 32px 40px; }
 
@@ -285,3 +286,23 @@ tbody tr:hover { background: #fbfcff; }
 .compare .mismatch {color:#a32428;font-weight:700;background:#fff1ee}
 .document-actions {display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;padding:1rem}
 .evidence-body .document-actions {padding:0}
+.inline-actions, .evidence-source { display: flex; flex-wrap: wrap; gap: 8px; }
+.evidence-source .button[aria-pressed='true'] { background: var(--primary-soft); border-color: var(--primary-border); color: var(--primary-text); }
+.decision-overview, .verification-summary { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.decision-overview .badge { justify-self: start; }
+.decision-overview p, .verification-summary p { margin: 0; }
+.comparison-wrap { overflow-x: auto; }
+.comparison-wrap .compare { min-width: 315px; }
+.panel-body .security-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.panel-body .security-metrics strong { overflow-wrap: anywhere; }
+.drawer .panel-body.security-stack { grid-auto-rows: max-content; align-content: start; }
+.registration-group { margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
+.registration-group legend { padding: 0 6px; font-weight: 700; }
+.registration-group [aria-invalid='true'] { border-color: #b42335; }
+.registration-group .form-error { display: block; }
+.operator-settings > button { justify-self: start; }
+.operator-primary-actions { padding-top: 4px; }
+.operator-primary-actions:empty { display: none; }
+.operator-manual { padding: 8px 16px 14px; }
+.operator-manual > summary { color: var(--muted); cursor: pointer; }
+.operator-manual .document-actions { padding-inline: 0; padding-bottom: 0; }

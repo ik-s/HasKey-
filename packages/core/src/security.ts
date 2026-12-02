@@ -27,6 +27,7 @@ export interface SecurityAgent {
   identifier: string;
   method: IntegrationMethod;
   connected: boolean;
+  integrationStatus?: "registered" | "simulated" | "verified" | "disconnected";
   version: string;
   status: Label;
   active: boolean;
@@ -59,6 +60,7 @@ export interface SecurityPayment {
   /** 확인 전이면 null. 확인된 0과 구분 */
   moved: number | null;
   scenarioAmount?: number;
+  hspOrderCreated?: boolean;
   requestedVersion: string;
   currentVersion: string;
   checkedPermission: string;
@@ -92,6 +94,7 @@ export interface SecurityIncident {
   detectedAt: string;
   revokedAt?: string;
   reviewedAt?: string;
+  recoveryPaymentId?: string;
   payments: string[];
   timeline: (SecurityActivity & { record: "agent" | "contract" | "payment"; recordId: string })[];
   /** 자동 탐지 근거: 금고가 같은 tx에서 동결 */
@@ -137,7 +140,7 @@ export interface VaultSummary {
 
 export interface DocumentCaseView {
   paymentId: string;
-  contract: { contractId: string; payee: string; amountUnits: string; asset: string; token: string; chainId: number };
+  contract: { contractId: string; payee: string; amountUnits: string; asset: string; token: string; chainId: number; quantity?: number; unitUnits?: string };
   policy: { agentId: string; maxUnits: string; mandate: number; block: number };
   documents: { id: string; filename: string; sha256: string; registeredAt: string; excerpt: string; quarantined: boolean }[];
   request?: { id: string; payee: string; amountUnits: string; asset: string; token: string; chainId: number; documentId: string; source: "simulation" };
