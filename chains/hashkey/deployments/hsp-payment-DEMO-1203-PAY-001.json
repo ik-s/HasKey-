@@ -1,0 +1,17 @@
+{
+  "payment_id": "DEMO-1203-PAY-001",
+  "chain_id": 11155111,
+  "token": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+  "payer": "0x88Ff2202742Fd214B65E71fcFeca77104EbDfda4",
+  "pay_to": "0x1410e3FF2C328baFE3c7fb5aCAd5c92E0B9bb578",
+  "amount": "1",
+  "token_total_raw": "1000301",
+  "flow_id": "e13e0509-385c-422c-a707-60b3f3f89772",
+  "payment_request_id": "DEMO-1203-PAY-001",
+  "hsp_status": "payment-safe",
+  "attribution_verified": true,
+  "tx_hash": "0x7a57dd4222ad3d288df92470c0eb7ded11723a7b4056a062e602fabd9f47e160",
+  "tx_url": "https://sepolia.etherscan.io/tx/0x7a57dd4222ad3d288df92470c0eb7ded11723a7b4056a062e602fabd9f47e160",
+  "vault_confirm_tx": "https://testnet-explorer.hskchain.net/tx/0xc1efe2d6499293a6353f56eaf2d9b16c471aaf15acce4f58fbdba67d990b645b",
+  "at": "2026-12-02T21:22:54.596Z"
+}
