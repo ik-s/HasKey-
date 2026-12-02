@@ -1,5 +1,9 @@
 import { createServer } from "node:http";
 import { createAppFromEnv } from "./config.js";
+import { loadEnvFile } from "./env-file.js";
+
+const fromFile = loadEnvFile();
+if (fromFile.length) console.log(`.env: ${fromFile.length}개 값 읽음`);
 
 const app = await createAppFromEnv();
 const port = Number(process.env.PORT ?? 8790);

@@ -65,9 +65,9 @@ RPC `https://testnet.hsk.xyz`, 탐색기 `https://testnet-explorer.hskchain.net`
 
 ## live 모드
 
-- 키는 맥 키체인에 `HASHKEY_*` 이름으로 저장한다 (`pnpm --filter @offchase/hashkey-vault run keys:new`). 저장소, 채팅, `.env`에는 넣지 않는다.
+- 키는 맥 키체인에 `HASHKEY_*` 이름으로 저장한다 (`pnpm --filter @offchase/hashkey-vault run keys:new`). 키체인을 못 쓰는 PC는 루트 `.env`에 넣는다 (커밋 안 됨). 저장소와 채팅에는 넣지 않는다.
 - 관리자 서명은 브라우저 MetaMask로 한다. 서버에 관리자 서명이 필요하면 `WALLET_REQUIRED` 오류와 함께 보낼 금고 함수와 인자를 돌려준다.
-- 환경변수는 [`apps/api/.env.example`](apps/api/.env.example) 참고.
+- 설정은 루트의 [`.env.example`](.env.example)을 `.env`로 복사해 비밀 값만 채운다. 서버가 켜질 때 자동으로 읽고, 셸 환경변수(키체인에서 꺼낸 값)가 있으면 그쪽이 우선한다.
 
 ## 막는 범위
 
