@@ -199,7 +199,7 @@ export class TradeEngine {
     if (s === "reset") return this.serial(() => this.reset());
     return this.serial(async () => {
       const allowed = STEPS[this.s.phase]![2];
-      if (this.s.busy || !allowed.includes(s)) throw new FlowError("DEMO_ORDER", "현재 단계에서는 실행할 수 없습니다.");
+      if (this.s.company !== "buyer" || this.s.busy || !allowed.includes(s)) throw new FlowError("DEMO_ORDER", "현재 단계에서는 실행할 수 없습니다.");
       if (s === "start") await this.start();
       if (s === "detect") await this.detect();
 
@@ -521,7 +521,7 @@ export class TradeEngine {
       p.checkedAt = this.iso();
       if (out.kind === "blocked") {
         p.state = "blocked";
-        await guard.follow({mandateStatus:"recheck",settlement:"unsubmitted"});
+        await guard.follow({hspCalled:out.stage === "pre-sign",reasons:out.reasons,settlement:"unsubmitted"});
         p.reasonCodes = out.reasons;
         if (out.tx) p.txs.push({ ...this.txl(out.tx), label: "금고 기록" });
         p.history.push(this.act("blocked", "결제 차단", labels(out.reasons), GUARD, "red"));
@@ -531,7 +531,8 @@ export class TradeEngine {
       if (out.kind === "failed") {
         p.state = "failed";
         p.reasonCodes = [out.error];
-        await guard.follow({hspSigned:"unknown",hspSubmitted:"unknown",settlement:"unconfirmed"});
+        p.signed = "HSP 서명 확인 불가"; p.submitted = "HSP 제출 확인 불가";
+        await guard.follow({hspCalled:true,reasons:["HSP_ERROR"],hspSigned:"unknown",hspSubmitted:"unknown",settlement:"unconfirmed"});
         if (out.fund_tx) p.txs.push({ ...this.txl(out.fund_tx), label: "금고 승인" });
         p.history.push(this.act("failed", "HSP 결제 실패", out.error, "HSP", "amber"));
         this.changed();
@@ -552,7 +553,7 @@ export class TradeEngine {
         this.act("approve", "금고 결제 승인·기록", ext ? `${p.amount} USDC 한 건 승인 · ${ext.label}에서 정산` : `${p.amount} USDC를 Agent 키로 한 건만 지급`, VAULT, "blue", fund),
         this.act("submit", "HSP 결제 서명·제출", `${p.id} · ${p.amount} USDC → ${COMPANIES.supplier}`, `HSP${this.d.info.hspMode === "mock" ? " (Mock)" : ""}`, "blue"),
       );
-      await guard.follow({hspSigned:"yes",hspSubmitted:"yes",settlement:"unconfirmed",hspId:out.payment_request_id});
+      await guard.follow({hspCalled:true,hspSigned:"yes",hspSubmitted:"yes",settlement:"unconfirmed",hspId:out.payment_request_id});
       this.advance(8);
       await this.confirm(p);
     } finally {
@@ -741,7 +742,7 @@ export class TradeEngine {
           st === "REVOKED" || a.revokedAt ? { text: "폐기됨", tone: "red" } : st === "FROZEN" ? { text: "동결", tone: "amber" } : expired ? { text: "만료", tone: "neutral" } : { text: "유효", tone: "green" };
         const ag: SecurityAgent = {
           id, company: "buyer", name: AGENT_NAMES[a.index], duty: "외부 결제 요청", identifier: id, method: "API", connected: true, version: ver,
-          status, active: !a.revokedAt && st !== "REVOKED", limit: Number(t.maxPerPayment), token: "USDC", counterparty: COMPANIES.supplier,
+          status, active: !a.revokedAt && st === "ACTIVE" && !expired, limit: Number(t.maxPerPayment), token: "USDC", counterparty: COMPANIES.supplier,
           expires: m ? new Date(m.expires_at * 1000).toISOString() : "", lastActivity: history.at(-1)?.time ?? a.connectedAt, history, address: a.address,
         };
         if (s.revocation?.id === id) ag.revokeState = s.revocation.status;
@@ -790,7 +791,7 @@ export class TradeEngine {
         }
         if (p.attack) row.attack = true;
         if (p.reference) row.reference = p.reference;
-        if (p.state === "settled") row.scenarioAmount = Number(p.amount);
+        if (p.state === "settled") row.scenarioAmount = 1000;
         if (p.hspTx) row.hspTx = ext?.explorerTx ? { hash: p.hspTx, url: ext.explorerTx + p.hspTx } : { hash: p.hspTx };
         if (buyerView && s.incident?.payments.includes(p.id)) row.incidentId = INCIDENT_ID;
         if (!buyerView && p.state === "blocked") row.evidence = "HSP 제출 전 차단";
@@ -805,7 +806,7 @@ export class TradeEngine {
       const a0 = s.agents[0];
       const known = new Set(payments.map((p) => p.id));
       incident = {
-        id: INCIDENT_ID, agentId: AGENT_IDS[0],
+        id: INCIDENT_ID, agentId: AGENT_IDS[this.payment(inc.payments[0]!)?.agentIndex ?? 0],
         type: "결제 정책 위반 · 프롬프트 인젝션 의심",
         reporter: inc.reporter,
         status: inc.reviewedAt ? { text: "검토 완료", tone: "green" } : s.phase >= 5 ? { text: "지급 여부 확인 필요", tone: "amber" } : s.phase >= 4 ? { text: "권한 폐기 반영 완료", tone: "amber" } : { text: "대응 필요", tone: "red" },

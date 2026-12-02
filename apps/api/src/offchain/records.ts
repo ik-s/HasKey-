@@ -32,7 +32,7 @@ const Decision = z.object({
   result: z.enum(["APPROVE","REJECT"]), reasons: z.array(id), snapshot: Snapshot
 }).strict();
 export const Execution = z.object({
-  paymentId: id, mode: z.enum(["mock","live"]), hspSigned: z.enum(["no","yes","unknown"]),
+  paymentId: id, mode: z.enum(["mock","live"]), hspCalled:z.boolean(), reasons:z.array(id), hspSigned: z.enum(["no","yes","unknown"]),
   hspSubmitted: z.enum(["no","yes","unknown"]), settlement: z.enum(["unsubmitted","unconfirmed","mock","confirmed"]),
   actualUnits: units.nullable(), hspId: id.nullable(), settlementTx: hash.nullable(), mandateStatus: id,
   freeze: z.enum(["not-requested","confirmed","failed","unconfirmed"]), freezeTx: hash.nullable()

@@ -55,7 +55,7 @@ export class PaymentCase {
     const r = this.request!, doc = this.documents.at(-1)!;
     const decision = await sign(this.writer,{requestHash:termsHash(r.body),documentRecordHash:termsHash(doc.document),
       policyHash:termsHash(this.policy.body),at:new Date().toISOString(),rules:"haskey/1" as const,...assessment});
-    const execution: Execution = {paymentId:this.paymentId,mode,hspSigned:"no",hspSubmitted:"no",settlement:"unsubmitted",
+    const execution: Execution = {paymentId:this.paymentId,mode,hspCalled:false,reasons:[],hspSigned:"no",hspSubmitted:"no",settlement:"unsubmitted",
       actualUnits:null,hspId:null,settlementTx:null,mandateStatus:assessment.snapshot.active ? "ACTIVE" : "unconfirmed",freeze:"not-requested",freezeTx:null};
     this.latest = await this.store.append({format:"HasKey/1",id:randomUUID(),previousHash:null,document:doc.document,
       contract:this.contract,supplierApproval:this.supplier,policy:this.policy,request:r,decision,execution},this.writer,this.registry);
