@@ -3,7 +3,8 @@ import { createAppFromEnv } from "./config.js";
 import { loadEnvFile } from "./env-file.js";
 
 const fromFile = loadEnvFile();
-if (fromFile.length) console.log(`.env: ${fromFile.length}개 값 읽음`);
+if (fromFile === null) console.log(".env 없음: 기본 mock 으로 실행 (live 는 cp .env.example .env 후 .env 의 MODE 를 바꾸세요)");
+else console.log(`.env: ${fromFile.length}개 값 읽음`);
 
 const app = await createAppFromEnv();
 const port = Number(process.env.PORT ?? 8790);

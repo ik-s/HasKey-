@@ -12,6 +12,8 @@ npm run dev
 
 같은 브라우저의 별도 탭에서 [발표 화면](http://localhost:5173/)과 [조작 화면](http://localhost:5173/operator)을 엽니다.
 
+API 서버 설정은 레포 루트에서 `cp .env.example .env` 후 `.env`의 `MODE`(mock|live)를 바꿉니다. 서버는 `.env`만 읽고, 없으면 기본 mock으로 켜집니다. `.env`는 커밋되지 않습니다.
+
 ## 테스트
 
 1. `/operator`에서 **초기화 → Agent 권한 부여 및 협상 시작 → 키 탈취 정황 발생**으로 진행합니다.
