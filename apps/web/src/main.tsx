@@ -18,6 +18,16 @@ type NavigationState = { openedDetail: true }
 const currentPath = () => window.location.pathname.replace(/\/$/, '') || '/'
 const agentPath = (id: string) => '/agents/id-' + encodeURIComponent(id)
 const paymentPath = (id: string) => '/payments/' + encodeURIComponent(id)
+const presentationRoot = '/presentation'
+
+function isPresentationSubpage(path: string) {
+  return path === '/payments' || path.startsWith('/payments/') || path.startsWith('/agents/')
+}
+
+function presentationHref(path: string) {
+  if (path === '/workspace') return presentationRoot
+  return isPresentationSubpage(path) ? presentationRoot + path : path
+}
 
 function Workspace({ api, path, navigate, logout, presentation }: {
   api: SecurityApi; path: string; navigate: (path: string, state?: NavigationState) => void; logout?: () => void; presentation?: boolean
@@ -32,8 +42,8 @@ function Workspace({ api, path, navigate, logout, presentation }: {
   const running = useRef(false)
   const operator = path === '/operator'
   const supplier = view?.company === 'supplier'
-  const presentationPrefix = presentation ? '/presentation' : ''
-  const workspacePath = path.slice(presentationPrefix.length) || '/workspace'
+  const resolveHref = presentation ? presentationHref : undefined
+  const workspacePath = (presentation ? path.slice(presentationRoot.length) : path) || '/workspace'
   const allowedPath = !supplier || workspacePath === '/workspace' || workspacePath === '/payments' || workspacePath.startsWith('/payments/') || workspacePath.startsWith('/trades')
   const page = allowedPath ? workspacePath : '/workspace'
   const agentPage = page.startsWith('/agents/')
@@ -66,7 +76,7 @@ function Workspace({ api, path, navigate, logout, presentation }: {
   }, [])
 
   function go(next: string, state?: NavigationState) {
-    navigate(next, state)
+    navigate(resolveHref?.(next) ?? next, state)
     setOverlay(undefined)
     setActionError('')
   }
@@ -78,7 +88,7 @@ function Workspace({ api, path, navigate, logout, presentation }: {
   }
 
   function openDetail(next: string) {
-    go(presentationPrefix + next, { openedDetail: true })
+    go(next, { openedDetail: true })
   }
 
   function open({ type, id }: RecordRef) {
@@ -113,7 +123,7 @@ function Workspace({ api, path, navigate, logout, presentation }: {
     if (agentPage) {
       const historyPage = page.endsWith('/history')
       const detailPath = historyPage ? page.slice(0, -'/history'.length) : page
-      const previous = historyPage ? presentationPrefix + detailPath : presentationPrefix || '/agents'
+      const previous = historyPage ? detailPath : presentation ? '/workspace' : '/agents'
       const agent = view.agents.find(record => agentPath(record.id) === detailPath)
       return <>
         <button type="button" className="text-button back" onClick={() => backFromDetail(previous)}><ArrowLeft size={15} />이전</button>
@@ -132,7 +142,7 @@ function Workspace({ api, path, navigate, logout, presentation }: {
       const row = view.payments.find(payment => paymentPath(payment.id) === page)
       const data = row && !supplier ? view.documents?.[row.id] : undefined
       return <>
-        <button type="button" className="text-button back" onClick={() => backFromDetail(presentationPrefix || '/payments')}><ArrowLeft size={15} />이전</button>
+        <button type="button" className="text-button back" onClick={() => backFromDetail('/payments')}><ArrowLeft size={15} />이전</button>
         {row ? <>
           <PageHeading title={`결제 상세 · ${row.id}`} />
           <PaymentDetails row={row} supplier={supplier} open={open} mock={mock} data={data} incident={() => row.incidentId && go(`/incidents/${row.incidentId}`)}>
@@ -183,7 +193,7 @@ function Workspace({ api, path, navigate, logout, presentation }: {
     </Panel>
   }
 
-  return <AppShell section={agentPage ? '/agents' : paymentPage || page.startsWith('/trades') ? '/payments' : page.startsWith('/incidents') ? '/incidents' : page === '/evidence' ? '/developers' : page} actor={view?.company ?? 'buyer'} go={go} logout={logout}>
+  return <AppShell section={agentPage ? '/agents' : paymentPage || page.startsWith('/trades') ? '/payments' : page.startsWith('/incidents') ? '/incidents' : page === '/evidence' ? '/developers' : page} actor={view?.company ?? 'buyer'} go={go} resolveHref={resolveHref} logout={logout}>
     {readError && <div className="load-error" role="alert">{readError}<button className="button compact" onClick={reloadView}>다시 시도</button></div>}
     {actionError && overlay?.type !== 'revoke' && overlay?.type !== 'report' && !supplier && <div className="load-error" role="alert">{actionError}</div>}
     {showPage()}{showOverlay()}
@@ -206,7 +216,7 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [retry, setRetry] = useState(0)
   const session = status?.session
-  const presentation = path === '/presentation' || path.startsWith('/presentation/agents/') || path.startsWith('/presentation/payments/')
+  const presentation = path === presentationRoot || (path.startsWith(presentationRoot + '/') && isPresentationSubpage(path.slice(presentationRoot.length)))
   const demoRoute = path === '/operator' || presentation
   const needsSetup = !!session && !demoRoute && path !== '/'
   const go = (next: string, state?: NavigationState) => navigate(next, setPath, false, state)

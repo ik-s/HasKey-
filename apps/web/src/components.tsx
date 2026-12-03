@@ -19,8 +19,8 @@ export function Badge({ text, tone, loading = false }: Label & { loading?: boole
 
 export function Logo() { return <div className="brand" role="img" aria-label="HasKey?">Has<span className="brand-key">K</span>ey?</div> }
 
-export function AppShell({ children, section, actor, go, logout }: {
-  children: ReactNode; section: string; actor: Company; go: (path: string) => void; logout?: () => void
+export function AppShell({ children, section, actor, go, resolveHref, logout }: {
+  children: ReactNode; section: string; actor: Company; go: (path: string) => void; resolveHref?: (path: string) => string; logout?: () => void
 }) {
   const [menu, setMenu] = useState(false)
   const menus = actor === 'buyer' ? navItems : navItems.filter((item) => item.path === '/workspace' || item.path === '/payments')
@@ -28,7 +28,7 @@ export function AppShell({ children, section, actor, go, logout }: {
     <button className="brand-link" onClick={() => { go('/workspace'); setMenu(false) }} aria-label="HasKey? 워크스페이스"><Logo /></button>
     <button className="icon-button menu-toggle" aria-label="메뉴" aria-expanded={menu} onClick={() => setMenu(!menu)}><Menu size={22} /></button>
     <div className="workspace-id"><div className="avatar">{actor === 'buyer' ? 'BL' : 'SP'}</div><div><strong>{companies[actor]} 워크스페이스</strong><small>{actor === 'buyer' ? '구매기업 · 기업 관리자' : '공급기업 · 정산 조회'}</small></div></div>
-    <nav aria-label="업무 관리">{menus.map(({ label, path, icon: Icon }) => <a key={path} href={path} aria-current={section === path ? 'page' : undefined} onClick={(event) => {
+    <nav aria-label="업무 관리">{menus.map(({ label, path, icon: Icon }) => <a key={path} href={resolveHref?.(path) ?? path} aria-current={section === path ? 'page' : undefined} onClick={(event) => {
       if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); go(path); setMenu(false) }
     }}><Icon size={18} />{label}</a>)}</nav>
   </aside><div className="main-shell">
