@@ -64,16 +64,7 @@ export function Dashboard({ view, go, open }: { view: SecurityView; go: (path: s
   const incident = view.incident
   const incidentAgent = view.agents.find(agent => agent.id === incident?.agentId)
   const incidentResolved = incidentResponseComplete(incident, incidentAgent)
-  const registered = view.agents.some(agent => agent.integrationStatus !== 'disconnected')
-  const relationshipStatus = view.agents.some(agent => agent.integrationStatus === 'verified') ? '연결 확인됨' : '연결 미확인'
   return <><PageHeading title="대시보드">{supplier ? '수신 예정 결제와 정산 현황을 확인하세요.' : '기존 Agent가 보낸 결제 요청의 보안 검사와 자산 이동 현황을 확인하세요.'}</PageHeading>
-    {!supplier && view.mode !== 'mock' && !view.payments.length && <Card title="결제 보호 시작하기" icon={<ShieldAlert size={18} />}
-      action={<button className="button compact primary" onClick={() => go(registered ? '/developers' : '/agents')}>{registered ? '연동과 금고 설정 확인' : '기존 Agent 등록'}</button>}>
-      <div className="contract-body"><Fields items={[
-        ['기존 Agent', registered ? '등록됨' : '등록 전'], ['결제 경로', relationshipStatus],
-        ['금고 및 결제 정책', view.vault ? '등록된 금고 · 권한 별도 확인' : '설정 필요'],
-      ]}/></div>
-    </Card>}
     <Metrics items={supplier ? [['결제 진행 금액', <Amount value={pending} />], ...(mock ? [['모의 정산 요청액', <Amount value={settled} />]] as [string, ReactNode][] : []), ['확인된 실제 수취', <Amount value={confirmed.length ? received : null} />]] : [
       ['등록된 Agent', view.agents.length], ['결제 대기 금액', <Amount value={pending} />],
       ['차단된 결제 요청액', <Amount value={blocked} />], ['대응 완료 보안 사고', `${incidentResolved ? 1 : 0}건`],
