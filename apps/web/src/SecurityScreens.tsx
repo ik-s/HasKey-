@@ -4,7 +4,7 @@ import type { Activity, Label } from './apiClient'
 import { Badge, Card, Empty, Fields, formatAmount, money, Panel, SettlementAlert } from './components'
 import { companies, type Agent, type Payment, type PaymentState, type SecurityView } from './securityApi'
 import type { DocumentCaseView } from './securityApi'
-import { agentIntegration, agentPermission, decisionReason, freezeLabel, paymentNotSubmitted } from './statusLabels'
+import { agentIntegration, agentPermission, decisionReason, documentFreezeStatus, freezeLabel, paymentNotSubmitted } from './statusLabels'
 
 export type RecordRef = { type: 'agent' | 'payment' | 'contract' | 'evidence'; id: string }
 export const paymentLabels: Record<PaymentState, Label> = {
@@ -125,10 +125,11 @@ export function RevocationStatus({ agent, freeze }: { agent?: Agent; freeze?: st
   if (agent?.chainStatus === 'REVOKED') return <SettlementAlert alert={{ title: '권한 폐기 확인', description: '금고에서 이 권한을 사용하는 새 결제 승인이 제한됩니다.', tone: 'blue' }} />
   if (agent?.revokeState === 'pending') return <SettlementAlert alert={{ title: '폐기 요청 처리 중', description: '금고의 응답을 기다리고 있습니다.', tone: 'amber' }} />
   if (agent?.revokeState === 'failed') return <SettlementAlert alert={{ title: '권한 폐기 반영 실패', description: '현재 권한 상태를 확인한 뒤 다시 요청하세요.', tone: 'red' }} />
-  if (agent?.chainStatus === 'FROZEN' || freeze === 'confirmed') return <SettlementAlert alert={{ title: '권한 동결 확인', description: '해당 요청의 금고 조치로 동결이 확인됐습니다.', tone: 'amber' }} />
-  if (freeze === 'failed' || freeze === 'unconfirmed') {
+  if (agent?.chainStatus === 'FROZEN' || (!agent?.chainStatus && freeze === 'confirmed')) return <SettlementAlert alert={{ title: '권한 동결 확인', description: '해당 요청의 금고 조치로 동결이 확인됐습니다.', tone: 'amber' }} />
+  if (freeze === 'checking' || freeze === 'failed' || freeze === 'unconfirmed') {
     const label = freezeLabel(freeze)
-    return <SettlementAlert alert={{ title: label.text, description: '현재 금고 권한을 확인하고 관리자 대응을 진행하세요.', tone: label.tone }} />
+    const description = freeze === 'checking' ? '금고에서 동결 결과를 확인하고 있습니다.' : '현재 금고 권한을 확인하고 관리자 대응을 진행하세요.'
+    return <SettlementAlert alert={{ title: label.text, description, tone: label.tone }} />
   }
   return null
 }
@@ -169,7 +170,7 @@ export function AgentDetails({ agent, rows, revoke, open, settings, showHistory,
 export function AgentHistory({ agent }: { agent: Agent }) {
   return <>
     <PageHeading title="권한 변경 이력">{agent.name}</PageHeading>
-    <div className="card"><Timeline rows={[...agent.history].reverse()} /></div>
+    <div className="card"><Timeline rows={agent.history} /></div>
   </>
 }
 
@@ -195,11 +196,12 @@ export function PaymentDetails({ row, supplier, open, incident, mock, data, chil
 }) {
   const excluded = paymentNotSubmitted(row, data)
   const decision = data?.decision
+  const freeze = documentFreezeStatus(data)
   return <div className="security-stack">
     <Metrics items={[
       ['결제 요청 금액', <Amount value={row.amount} />], [supplier ? '실제 수취 금액' : '실제 지급 금액', row.moved === null && excluded ? 'HSP 미제출' : <Amount value={row.moved} />],
     ]} />
-    {row.state === 'blocked' && !supplier && <SettlementAlert alert={{ title: decisionReason(decision?.reasons ?? row.reasonCodes), description: [excluded && 'HSP 미제출', data?.execution && freezeLabel(data.execution.freeze).text].filter(Boolean).join(' · ') || '결제 판단과 실행 기록을 확인하세요.', tone: 'red' }} />}
+    {row.state === 'blocked' && !supplier && <SettlementAlert alert={{ title: decisionReason(decision?.reasons ?? row.reasonCodes), description: [excluded && 'HSP 미제출', freeze && freezeLabel(freeze).text].filter(Boolean).join(' · ') || '결제 판단과 실행 기록을 확인하세요.', tone: 'red' }} />}
     {mock && row.state === 'settled' && <SettlementAlert alert={{ title: '모의 정산 완료', description: row.moved === null ? '실제 자산 이동 확인 전' : `실제 자산 이동 ${money(row.moved)}`, tone: 'blue' }} />}
     {!supplier && (row.incidentId || !!data?.evidenceIds.length) && <div className="inline-actions">
       {row.incidentId && <button className="button compact" onClick={incident}>관련 보안 사고 <ArrowUpRight size={13} /></button>}
@@ -275,7 +277,7 @@ export function Incidents({ view, detail, go, open, review, revoke, report, chil
         ['사고 신고 주체', incident.reporter], ['인지 시각 · KST', timestamp(incident.detectedAt)], ['폐기 반영 시각 · KST', timestamp(incident.revokedAt)],
       ]} /><p className="panel-note">금고 조치는 금고의 결제 권한에 적용됩니다. 외부 자산 이동은 정산 증빙에서 확인합니다.</p></div></Card>
     </div>
-    <div className="security-section"><RevocationStatus agent={agent} freeze={decision?.execution?.freeze} /></div>
+    <div className="security-section"><RevocationStatus agent={agent} freeze={documentFreezeStatus(decision)} /></div>
     <section className="security-section"><h2>피해 범위</h2><Metrics items={[
       ['관련 결제 요청 금액', <Amount value={total} />], ['차단된 결제 요청액', <Amount value={blocked} />], ['확인된 실제 지급액', allNotSubmitted ? 'HSP 미제출' : <Amount value={confirmed.length ? moved : null} />, '이 사고의 결제 요청 기준'], ['추가 정산 확인 필요', `${unknown}건`],
     ]} /></section>
@@ -290,15 +292,15 @@ export function Incidents({ view, detail, go, open, review, revoke, report, chil
 
 export function DeveloperSettings({ view, go }: { view: SecurityView; go: (path: string) => void }) {
   const verified = view.agents.filter(agent => agent.integrationStatus === 'verified')
-  const simulated = view.agents.some(agent => agent.integrationStatus === 'simulated')
+  const simulatedCount = view.agents.filter(agent => agent.integrationStatus === 'simulated').length
   const vault = view.vault
   return <><PageHeading title="Vault 관리" action={<button className="button compact" onClick={() => go('/evidence')}>외부 증거 검증 <ArrowUpRight size={13} /></button>}>기업의 기존 결제 시스템과 AgentVault 연동 상태를 확인하세요.</PageHeading>
     <div className="security-stack">
       <Card title="Agent API 연동" icon={<Code2 size={18} />} action={<button className="text-button" onClick={() => go('/agents')}>Agent 연동 <ArrowUpRight size={13} /></button>}><div className="contract-body"><Fields items={[
-        ['API 연결 상태', verified.some(agent => agent.method === 'API') ? '연결 확인됨' : simulated ? '데모 연동' : '연결 미확인'], ['연결이 확인된 Agent', `${verified.length}개`], ['결제 요청 인터페이스', 'Agent 식별자, 권한 식별자, 결제 금액·토큰, 거래처, 계약 참조'], ['SDK 및 API 키', '연동 예정'],
+        ['API 연결 상태', verified.some(agent => agent.method === 'API') ? '연결 확인됨' : simulatedCount > 0 ? '데모 연동' : '연결 미확인'], ['연동된 Agent (데모 포함)', `${verified.length + simulatedCount}개`], ['결제 요청 인터페이스', 'Agent 식별자, 권한 식별자, 결제 금액·토큰, 거래처, 계약 참조'], ['SDK 및 API 키', '연동 예정'],
       ]} /></div></Card>
       <Card title="기업 결제 시스템" icon={<KeyRound size={18} />}><div className="contract-body"><Fields items={[
-        ['보호된 서명 시스템', simulated ? '데모 서명 경로' : '연동 확인 전'], ['기업 결제 지갑', '연동 예정'], ['서명 전 권한 검사', '결제 요청을 계약과 금고 권한에 대조합니다.'], ['서명 키 관리', '기업 결제 시스템에서 별도 관리'],
+        ['보호된 서명 시스템', simulatedCount > 0 ? '데모 서명 경로' : '연동 확인 전'], ['기업 결제 지갑', '연동 예정'], ['서명 전 권한 검사', '결제 요청을 계약과 금고 권한에 대조합니다.'], ['서명 키 관리', '기업 결제 시스템에서 별도 관리'],
       ]} /></div></Card>
       <Card title="금고 및 결제 정책" icon={<Wallet size={18} />} action={<button className="text-button" onClick={() => go('/agents')}>Agent별 정책 보기 <ArrowUpRight size={13} /></button>}><div className="contract-body security-stack">
         <p className="panel-note">관리자 지갑이 금고와 지출 권한을 관리합니다. Agent는 허용된 거래처와 결제 한도 안에서 요청을 보냅니다.</p>

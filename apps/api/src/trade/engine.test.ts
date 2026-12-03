@@ -18,13 +18,38 @@ describe.sequential("document payment workflow", {timeout:120000}, () => {
     await expect(e.upload(Buffer.from("not PDF"),"invoice.pdf")).rejects.toThrow();
     await e.upload("mismatch","mismatch.pdf");
     await e.propose();
-    await e.decide();
+    const { vault, accounts } = m.chain();
+    const signer = vault.as.bind(vault);
+    let releaseFreeze!: () => void;
+    let notifyFreeze!: () => void;
+    const release = new Promise<void>(resolve => { releaseFreeze = resolve; });
+    const freezeStarted = new Promise<void>(resolve => { notifyFreeze = resolve; });
+    const guardian = vi.spyOn(vault, "as").mockImplementation(address => {
+      const wallet = signer(address);
+      if (address.toLowerCase() !== accounts.guardian.toLowerCase()) return wallet;
+      return { ...wallet, freeze: async reason => {
+        notifyFreeze();
+        await release;
+        return wallet.freeze(reason);
+      } };
+    });
+    const deciding = e.decide();
+    try {
+      await Promise.race([freezeStarted, deciding.then(() => { throw new Error("Expected Guardian freeze"); })]);
+      const pending = await e.view();
+      expect(pending.payments[0]?.state).toBe("blocked");
+      expect(pending.documents!["PAY-001"]).toMatchObject({ freezeStatus: "checking", execution: { freeze: "not-requested" } });
+    } finally {
+      releaseFreeze();
+      await deciding.finally(() => guardian.mockRestore());
+    }
     const view = await e.view();
     const doc = view.documents!["PAY-001"]!;
     expect(doc.decision).toMatchObject({result:"REJECT",reasons:["PAYEE_MISMATCH"]});
     expect(doc.request!.source).toBe("simulation");
     expect(doc.request!.payee).not.toBe(doc.contract.payee);
     expect(doc.execution).toMatchObject({hspSigned:"no",hspSubmitted:"no",actualUnits:null,freeze:"confirmed"});
+    expect(doc.freezeStatus).toBeUndefined();
     expect(view.agents[0]!.chainStatus).toBe("FROZEN");
     expect((await e.evidence()).map(x=>x.name)).not.toContain("Blocked");
     expect(prepare).not.toHaveBeenCalled();
@@ -78,6 +103,13 @@ describe.sequential("document payment workflow", {timeout:120000}, () => {
     await expect(e.upload("mismatch","renamed.pdf")).rejects.toThrow("격리");
     await expect(e.run("replace")).rejects.toThrow();
     await e.upload("normal","clean.pdf"); await e.run("replace");
+    const replaced = await e.view();
+    expect(replaced.agents[0]!.chainStatus).toBe("REVOKED");
+    expect(replaced.incident?.revokedAt).toBeDefined();
+    for (const history of [replaced.agents[0]!.history, replaced.incident!.timeline]) {
+      expect(history.filter(entry => entry.id === "freeze" || entry.id === "revoke").map(entry => entry.title))
+        .toEqual(["G1 권한 동결 확인", "G1 권한 폐기 확인"]);
+    }
     await expect(e.run("settle")).rejects.toThrow();
     await e.propose(); await e.decide();
     const before = (await e.view()).documents!["PAY-002"]!;

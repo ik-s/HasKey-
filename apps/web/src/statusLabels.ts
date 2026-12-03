@@ -36,10 +36,15 @@ export function decisionReason(codes?: string[]) {
 }
 
 const freezeLabels: Record<string, Label> = {
+  checking: { text: '동결 확인 중', tone: 'amber' },
   confirmed: { text: '권한 동결 확인', tone: 'amber' },
-  unconfirmed: { text: '동결 확인 중', tone: 'amber' },
+  unconfirmed: { text: '동결 미확인', tone: 'amber' },
   failed: { text: '동결 실패', tone: 'red' },
   'not-requested': { text: '동결 요청 없음', tone: 'neutral' },
+}
+
+export function documentFreezeStatus(record?: DocumentCaseView) {
+  return record?.freezeStatus ?? record?.execution?.freeze
 }
 
 export function freezeLabel(freeze?: string): Label {

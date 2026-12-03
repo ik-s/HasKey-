@@ -26,6 +26,7 @@ import {
   type SecurityView,
   type Tone,
   type TxLink,
+  type VaultFreezeStatus,
   type ViewScope,
 } from "@offchase/core";
 import { VAULT_REASON_LABELS, type MandateView, type ViemVault, type VaultReason, type VaultTx } from "@offchase/hashkey-vault";
@@ -123,6 +124,7 @@ interface PaymentRec {
   payee: string;
   invoice?: Signed<Invoice>;
   guard?: PaymentCase;
+  freezeStatus?: VaultFreezeStatus;
   state: SecurityPayment["state"];
   reasonCodes: string[];
   checkedPermission: string;
@@ -445,10 +447,8 @@ export class TradeEngine {
         }
         tx = this.txl(await this.vault.as(info.owner).revoke());
       }
-      rec.revokedAt = this.iso();
-      if (tx) rec.revokeTx = tx;
       this.log("revoke-request", "긴급 권한 폐기 요청", `${ver} 결제 권한`, ADMIN, "agent", agentId, "amber", idx === 0, undefined, at);
-      this.log("revoke", "온체인 폐기 상태 반영", `${ver} 폐기 · 금고가 이 키의 모든 요청을 거부 · 외부 계약 v1 유효`, VAULT, "agent", agentId, "red", idx === 0, tx);
+      this.recordRevocation(rec, tx);
       if (idx === 0 && this.s.phase === 3) this.advance(4);
       else this.changed();
     });
@@ -469,14 +469,10 @@ export class TradeEngine {
       const tx = g2.grantTx ?? (txHash ? this.link(txHash) : undefined);
       const m1 = g1.mandateId ? await this.vault.mandate(g1.mandateId) : undefined;
       if (m1?.status !== "REVOKED") throw new FlowError("UNEXPECTED", "G2 발급 후에도 G1이 폐기되지 않았습니다. 금고 상태를 확인하세요.");
-      g1.revokedAt = this.iso();
-      if (tx) {
-        g1.revokeTx = tx;
-        g2.grantTx = tx;
-      }
+      if (tx) g2.grantTx = tx;
       delete this.s.revocation;
       this.log("rotate-request", "키 교체 요청 (G1 폐기 + G2 발급)", "관리자 승인 한 번", ADMIN, "agent", agentId, "amber", true, undefined, at);
-      this.log("revoke", "온체인 폐기 상태 반영", "G1 폐기 · 금고가 이 키의 모든 요청을 거부 · 외부 계약 v1 유효", VAULT, "agent", agentId, "red", true, tx);
+      this.recordRevocation(g1, tx);
       this.log("connection-2", "신규 외부 Agent 연결", `새 키 ${short(g2.address)}`, "커피의 신 개발자", "agent", AGENT_IDS[1], "blue", false);
       this.log("grant-2", "결제 권한 G2 등록", `G1 폐기와 같은 트랜잭션 · 허용 상대방 ${COMPANIES.supplier}`, ADMIN, "agent", AGENT_IDS[1], "blue", false, tx);
       if (this.s.phase === 3) this.advance(4);
@@ -579,9 +575,12 @@ export class TradeEngine {
     p.signed = "HSP 서명 없음"; p.submitted = "HSP 미제출"; p.evidence = "오프체인 거부 · 지급 증빙 없음";
     this.s.incident = {detectedAt:this.iso(),reporter:GUARD,payments:[p.id]};
     this.log("reject","결제 정책 위반",decision.reasons.join(", "),GUARD,"payment",p.id,"red",true);
+    const shouldFreeze = decision.snapshot.available && decision.snapshot.active &&
+      decision.reasons.some(code => ["PAYEE_MISMATCH","AMOUNT_MISMATCH","ASSET_MISMATCH","CHAIN_MISMATCH","LIMIT_EXCEEDED"].includes(code));
+    if (shouldFreeze) p.freezeStatus = "checking";
     this.advance(3);
-    if (!decision.snapshot.available || !decision.snapshot.active || !decision.reasons.some(x => ["PAYEE_MISMATCH","AMOUNT_MISMATCH","ASSET_MISMATCH","CHAIN_MISMATCH","LIMIT_EXCEEDED"].includes(x))) return;
-    let update: Partial<Bundle["payload"]["execution"]>;
+    if (!shouldFreeze) return;
+    let update: Partial<Bundle["payload"]["execution"]> & { freeze: Exclude<VaultFreezeStatus, "checking"> };
     let attempted = false;
     try {
       const [info,m] = await Promise.all([this.vault.info(),this.vault.mandate()]);
@@ -592,9 +591,16 @@ export class TradeEngine {
       update = {freeze:confirmed ? "confirmed" : "unconfirmed",freezeTx:tx.tx_hash,mandateStatus:confirmed ? "FROZEN" : "unconfirmed"};
       p.txs.push({...this.txl(tx),label:"Guardian 동결 요청"});
     } catch { update = {freeze:attempted ? "unconfirmed" : "failed",mandateStatus:"unconfirmed"}; }
-    await guard.follow(update);
-    this.log("freeze","Guardian 동결 결과",update.freeze!,VAULT,"agent",AGENT_IDS[p.agentIndex],"amber",true,p.txs.at(-1));
-    this.changed();
+    p.freezeStatus = update.freeze;
+    try {
+      await guard.follow(update);
+      delete p.freezeStatus;
+    } finally {
+      const titles = { confirmed: "권한 동결 확인", unconfirmed: "권한 동결 미확인", failed: "권한 동결 실패" };
+      this.log("freeze", `G${p.agentIndex + 1} ${titles[update.freeze]}`, decision.reasons.join(", "), VAULT,
+        "agent", AGENT_IDS[p.agentIndex], update.freeze === "failed" ? "red" : "amber", true, p.txs.at(-1));
+      this.changed();
+    }
   }
 
   private async replace() {
@@ -604,6 +610,14 @@ export class TradeEngine {
       const a1 = await this.ensureGrant(1);
       this.log("connection-2", "신규 외부 Agent 연결", `별도 외부 Agent 키 ${short(a1.address)} 연동`, "커피의 신 개발자", "agent", AGENT_IDS[1], "blue", false);
       this.log("grant-2", "결제 권한 G2 등록", `이전 G1 키는 금고에서 영구 거부 · 허용 상대방 ${COMPANIES.supplier}`, ADMIN, "agent", AGENT_IDS[1], "blue", false, a1.grantTx);
+    }
+    const g1 = this.s.agents[0];
+    if (g1?.mandateId && !g1.revokedAt) {
+      if ((await this.vault.mandate(g1.mandateId))?.status !== "REVOKED") {
+        throw new FlowError("UNEXPECTED", "G1 권한 폐기가 확인되지 않았습니다.");
+      }
+      this.recordRevocation(g1, this.s.agents[1]?.grantTx);
+      this.changed();
     }
     const amount = this.payment("PAY-001")!.invoice!.body.amount;
     const p = await this.newInvoice("PAY-002", 1, amount);
@@ -813,6 +827,14 @@ export class TradeEngine {
     return this.s.agents[i];
   }
 
+  private recordRevocation(agent: AgentRec, tx?: TxLink) {
+    agent.revokedAt = this.iso();
+    if (tx) agent.revokeTx = tx;
+    const incidentAgent = this.s.incident && this.payment(this.s.incident.payments[0]!)?.agentIndex;
+    this.log("revoke", `G${agent.index + 1} 권한 폐기 확인`, "금고가 이 권한을 사용하는 새 결제 요청을 거부합니다.", VAULT,
+      "agent", AGENT_IDS[agent.index], "red", agent.index === (incidentAgent ?? 0), tx, agent.revokedAt);
+  }
+
   private act(id: string, title: string, description: string, actor: string, tone: Tone, tx?: TxLink): SecurityActivity {
     return { id, title, description, tone, time: this.iso(), actor, ...(tx ? { tx } : {}) };
   }
@@ -933,10 +955,11 @@ export class TradeEngine {
     let incident: SecurityIncident | undefined;
     if (buyerView && s.incident && s.phase >= 3) {
       const inc = s.incident;
-      const a0 = s.agents[0];
+      const agentIndex = this.payment(inc.payments[0]!)?.agentIndex ?? 0;
+      const agent = s.agents[agentIndex];
       const known = new Set(payments.map((p) => p.id));
       incident = {
-        id: INCIDENT_ID, agentId: AGENT_IDS[this.payment(inc.payments[0]!)?.agentIndex ?? 0],
+        id: INCIDENT_ID, agentId: AGENT_IDS[agentIndex],
         type: "결제 정책 위반 · 프롬프트 인젝션 의심",
         reporter: inc.reporter,
         status: inc.reviewedAt ? { text: "검토 완료", tone: "green" } : s.phase >= 5 ? { text: "지급 여부 확인 필요", tone: "amber" } : s.phase >= 4 ? { text: "권한 폐기 반영 완료", tone: "amber" } : { text: "대응 필요", tone: "red" },
@@ -946,7 +969,7 @@ export class TradeEngine {
       };
       if (inc.trigger) incident.trigger = inc.trigger;
       incident.recommendations = this.recommend();
-      if (a0?.revokedAt) incident.revokedAt = a0.revokedAt;
+      if (agent?.revokedAt) incident.revokedAt = agent.revokedAt;
       if (inc.reviewedAt) {
         incident.reviewedAt = inc.reviewedAt;
         if (known.has("PAY-002") && !inc.payments.includes("PAY-002")) incident.recoveryPaymentId = "PAY-002";
@@ -982,7 +1005,10 @@ export class TradeEngine {
     if (s.contract && s.phase >= 2) {
       view.trade.contract = { id: CONTRACT_ID, version: "v1", status: { text: "유효", tone: "green" }, registration: `외부 계약 · 양쪽 Agent 서명 · ${short(s.contract.hash)}`, registeredAt: s.contract.at, hash: s.contract.hash };
     }
-    if (buyerView) view.documents = Object.fromEntries(s.payments.filter(p => p.guard).map(p => [p.id,p.guard!.view()]));
+    if (buyerView) view.documents = Object.fromEntries(s.payments.filter(p => p.guard).map(p => [p.id, {
+      ...p.guard!.view(),
+      ...(p.freezeStatus && { freezeStatus: p.freezeStatus }),
+    }]));
     if (incident) view.incident = incident;
     return view;
   }

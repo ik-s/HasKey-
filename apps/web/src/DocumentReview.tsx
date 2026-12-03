@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { DocumentCaseView } from './securityApi'
 import { Badge, Card, Fields } from './components'
 import { post, request, uploadPdf } from './backend'
-import { decisionReason, freezeLabel } from './statusLabels'
+import { decisionReason, documentFreezeStatus, freezeLabel } from './statusLabels'
 
 function usdc(units: string) {
   const raw = BigInt(units)
@@ -20,6 +20,7 @@ export function DocumentReview({record,controls=false,hspOrderCreated}:{record:D
     try {await action()} catch(e){setError(e instanceof Error ? e.message : '문서 처리 실패')} finally {setBusy(false)}
   }
   const r = record.request, c = record.contract, d = record.decision, execution = record.execution
+  const freeze = documentFreezeStatus(record)
   return <Card title="청구서 및 결제 제안"><div className="contract-body evidence-body">
     {d && <div className="decision-overview">
       <Badge text={d.result === 'REJECT' ? '결제 거절' : '검증 승인'} tone={d.result === 'REJECT' ? 'red' : 'green'} />
@@ -53,7 +54,7 @@ export function DocumentReview({record,controls=false,hspOrderCreated}:{record:D
         </tr>
       })}</tbody></table></div>
     {execution && <Fields items={[
-      ['금고 조치', <Badge {...freezeLabel(execution.freeze)} />],
+      [d?.result === 'REJECT' ? '차단 후 금고 조치' : '금고 조치', <Badge {...freezeLabel(freeze)} loading={freeze === 'checking'} />],
       ['HSP 주문', hspOrderCreated === undefined ? '확인 전' : hspOrderCreated ? '주문 생성됨' : '주문 생성 전'],
       ['HSP 결제 준비', execution.hspCalled ? '준비 요청함' : '준비 요청 없음'],
       ['HSP 서명', execution.hspSigned === 'yes' ? '서명됨' : execution.hspSigned === 'no' ? '서명 없음' : '확인 필요'],
@@ -62,7 +63,7 @@ export function DocumentReview({record,controls=false,hspOrderCreated}:{record:D
     ]}/>}
     {(d || execution) && <details><summary>판단 코드와 체인 기록</summary><Fields items={[
       ['결제 판단 코드', d?.result ?? '—'], ['조건 검증 사유', d?.reasons.join(', ') || '없음'],
-      ['실행 사유', execution?.reasons.join(', ') || '없음'], ['동결 트랜잭션', execution?.freezeTx ?? '없음'],
+      ['실행 사유', execution?.reasons.join(', ') || '없음'], ['동결 트랜잭션', execution?.freezeTx ?? (freeze === 'checking' ? '확인 중' : '없음')],
     ]}/></details>}
   </div></Card>
 }
