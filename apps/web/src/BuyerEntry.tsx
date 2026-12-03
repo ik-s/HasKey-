@@ -1,12 +1,24 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type PointerEvent } from 'react'
 import { ArrowRight, Check, KeyRound, LockKeyhole, Wallet } from 'lucide-react'
 import type { BuyerOnboarding, BuyerSession, OnboardingPolicy } from '../../../packages/core/src/security'
 import { adminCommand, request } from './backend'
 import { amountUnits, depositUsdc, walletError, type LoginStatus } from './buyerWallet'
 import { Logo } from './components'
 
+const metaMaskFox = new URL('./assets/metamask-fox.svg', import.meta.url).href
 const stages = ['Vault 입금', 'Agent 연결', '결제 정책']
 const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`
+
+function moveEntryGlow({ currentTarget, pointerType, clientX, clientY }: PointerEvent<HTMLDivElement>) {
+  if (pointerType !== 'mouse') return
+  currentTarget.style.setProperty('--hero-pointer-x', `${clientX}px`)
+  currentTarget.style.setProperty('--hero-pointer-y', `${clientY}px`)
+}
+
+function resetEntryGlow({ currentTarget }: PointerEvent<HTMLDivElement>) {
+  currentTarget.style.removeProperty('--hero-pointer-x')
+  currentTarget.style.removeProperty('--hero-pointer-y')
+}
 
 export function ServiceHome({ status, busy, error, enter, retry }: {
   status?: LoginStatus
@@ -15,12 +27,13 @@ export function ServiceHome({ status, busy, error, enter, retry }: {
   enter: () => void
   retry: () => void
 }) {
-  return <div className="buyer-entry">
-    <header className="entry-header"><Logo /></header>
+  return <div className="buyer-entry entry-home" onPointerMove={moveEntryGlow} onPointerLeave={resetEntryGlow}>
     <main className="entry-hero">
+      <Logo />
       <h1>기업 Agent 결제를<br />안전하게 관리하세요</h1>
       <button className="button primary entry-cta" disabled={busy || !status} onClick={enter}>
-        {busy ? '연결 중…' : status?.session ? '커피의 신 계속하기' : 'MetaMask로 로그인'}<ArrowRight aria-hidden="true" size={18} />
+        <span>{busy ? '연결 중…' : status?.session ? '커피의 신 계속하기' : 'MetaMask로 로그인'}</span>
+        {status?.session ? <ArrowRight aria-hidden="true" size={20} /> : <img className="entry-wallet-mark" src={metaMaskFox} alt="" width={24} height={24} />}
       </button>
       {error && <div className="entry-feedback"><p className="form-error" role="alert">{error}</p>
         {!status && <button className="text-button" onClick={retry} disabled={busy}>다시 연결</button>}
