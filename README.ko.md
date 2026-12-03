@@ -4,7 +4,7 @@
 
 AI Agent가 수행하는 기업 간 결제를 계약과 정책에 대조해 검증하고, 이상 결제를 차단해 Agent를 동결하고, 그 판단을 누구나 독립적으로 다시 확인할 수 있게 하는 결제 보안 인프라입니다. 막고 끝나지 않고, 증거를 남기고 키를 바꿔 거래를 이어갑니다.
 
-[English](README.md) · [데모 영상]([DEMO_VIDEO_URL]) · [데모 사이트](https://haskey-xi.vercel.app) · [직접 확인하기](#8-배포와-온체인-기록) · [로컬 실행](#6-로컬-실행)
+[English](README.md) · [데모 영상](https://youtu.be/GdFW3r5alyQ) · [데모 사이트](https://haskey-xi.vercel.app) · [직접 확인하기](#8-배포와-온체인-기록) · [로컬 실행](#6-로컬-실행)
 
 **HashKey Horizon Hackathon Seoul · Track 2: Agent Payments & A2A Settlement**
 

@@ -4,7 +4,7 @@
 
 HasKey? is payment security infrastructure for company-to-company payments made by AI agents. It checks every agent payment against the signed contract and the company's policy, blocks the bad ones and freezes the agent, and leaves evidence that anyone can verify independently later. Blocking is step one: HasKey? also rotates the agent's key and keeps the trade going.
 
-[한국어](README.ko.md) · [Demo video]([DEMO_VIDEO_URL]) · [Live demo](https://haskey-xi.vercel.app) · [Verify it yourself](#8-deployments-and-on-chain-records) · [Run locally](#6-run-locally)
+[한국어](README.ko.md) · [Demo video](https://youtu.be/GdFW3r5alyQ) · [Live demo](https://haskey-xi.vercel.app) · [Verify it yourself](#8-deployments-and-on-chain-records) · [Run locally](#6-run-locally)
 
 **HashKey Horizon Hackathon Seoul · Track 2: Agent Payments & A2A Settlement**
 
