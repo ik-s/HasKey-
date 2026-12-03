@@ -1,7 +1,49 @@
-# 프론트엔드 연동
+# apps/web: 프론트엔드 연동
 
-발표 화면과 /operator는 같은 API의 SecurityView를 읽습니다. backend.ts가 /api/events의 change 이벤트 및 재연결 시 /api/view를 다시 조회합니다. Vite 개발 서버와 미리보기는 /api를 127.0.0.1:8790으로 전달합니다. 별도 호스팅 시 같은 출처의 /api 경로로 프록시를 설정하세요.
+| 화면 | 경로 | 내용 |
+|---|---|---|
+| 회사 워크스페이스 | `/` | 구매사 관리자 화면. MetaMask로 로그인하고 권한·사고·결제를 본다 |
+| 운영자 | `/operator` | 데모 진행: 계약 → 청구서 → 제안 → 검증 → 사고 처리 → 재개 |
 
-거래 및 결제 상세에서 원본 PDF와 승인 계약을 비교합니다. 운영자 화면과 사고 상세는 다운로드한 JSON과 선택한 원본 PDF를 /api/verify에 제출합니다. 이 엔드포인트는 제출된 자료로 서명과 규칙을 다시 검증합니다. 서버와 별개로 실행하는 CLI도 있습니다. [데모 및 CLI 설명](../../OFFCHAIN.md)
+두 화면 모두 같은 API의 `SecurityView`를 읽는다. `src/backend.ts`가 `/api/events`의 `change` 이벤트를 받거나 다시 연결될 때 `/api/view`를 다시 조회한다.
 
-기본값은 로컬 AgentVault와 Mock HSP입니다. 라이브에서 관리자 승인 작업은 서버가 반환한 금고, 체인 및 owner를 확인한 후 브라우저 지갑에 표시됩니다. 키는 브라우저에서 전달하지 않습니다. 정산 증빙과 동결 결과는 API에서 확인된 값만 표시합니다. 기존 securityMock은 실행 진입점에서 참조하지 않습니다.
+## 실행
+
+```bash
+cd apps/web
+npm ci
+npm run dev      # http://localhost:5173, /api는 127.0.0.1:8790으로 전달
+npm run build
+```
+
+API는 저장소 루트에서 `pnpm --filter @offchase/api start`로 먼저 켠다.
+
+## API 연결
+
+프론트는 항상 같은 출처의 `/api/...`를 부른다. 로그인 쿠키가 `SameSite=Strict`라서 다른 도메인의 API를 직접 부르면 로그인이 유지되지 않는다.
+
+| 환경 | `/api` 전달 |
+|---|---|
+| 개발 (`npm run dev`, `preview`) | `vite.config.ts` 프록시 → `http://127.0.0.1:8790` |
+| Vercel | `vercel.json` rewrite → 백엔드 `/api/:path*` |
+
+```json
+{ "rewrites": [
+  { "source": "/api/:path*", "destination": "https://<백엔드 주소>/api/:path*" },
+  { "source": "/:path*", "destination": "/index.html" }
+] }
+```
+
+백엔드의 `CORS_ORIGIN`에는 프론트 주소를 넣는다. 지금 배포는 https://haskey-xi.vercel.app 이다.
+
+## 지갑과 검증
+
+| 기능 | 동작 |
+|---|---|
+| 로그인 | `/api/auth/challenge` → MetaMask 서명 → `/api/auth/verify`. live에서는 금고 owner 지갑만 들어올 수 있다 |
+| 관리자 작업 | 서버가 돌려준 금고·체인·owner를 확인한 뒤 MetaMask에 표시한다. 키는 브라우저에서 서버로 보내지 않는다 |
+| 문서 비교 | 거래·결제 상세에서 원본 PDF와 승인된 계약을 나란히 본다 |
+| 증거 검증 | 내려받은 JSON과 원본 PDF를 `/api/verify`로 보내 서명과 규칙을 다시 확인한다. 서버와 별개인 CLI도 있다 ([OFFCHAIN.md](../../OFFCHAIN.md)) |
+| 표시 원칙 | 정산 증빙과 동결 결과는 API가 확인한 값만 보여 준다 |
+
+기본값은 로컬 AgentVault와 Mock HSP다. `src/securityMock.ts`는 실행 진입점에서 참조하지 않는다.

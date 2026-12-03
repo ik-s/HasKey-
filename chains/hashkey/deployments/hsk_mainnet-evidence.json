@@ -1,0 +1,15 @@
+{
+  "contract": "EvidenceRegistry",
+  "network": "hsk_mainnet",
+  "chain_id": 177,
+  "address": "0xc17bacff53de4668700757761b40d77f78cbe7e3",
+  "owner": "0x20F07Bef0126045643Ee1FF9a4b810450C17B971",
+  "registrars": [
+    "0x350ebE1BD651cb00aB32766d0D7Df0f9D6172907"
+  ],
+  "tx_hash": "0x7e78f338be66b3bf5b21705cffa461ce3b8a0877af502aa566d73ad8a6e62e79",
+  "block": 30958946,
+  "deployer": "0x161761D5ac11cA2eB684d021E94A3bACaA754C43",
+  "deployed_at": "2026-12-03T02:30:31.569Z",
+  "explorer": "https://hsk.blockscout.com/tx/0x7e78f338be66b3bf5b21705cffa461ce3b8a0877af502aa566d73ad8a6e62e79"
+}

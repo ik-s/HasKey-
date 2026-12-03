@@ -1,25 +1,46 @@
 # 백엔드
 
-구매사 자금은 HashKey Chain의 AgentVault 컨트랙트에 둔다. 구매 Agent 키에는 허용 거래처, 건당·일·총 한도, 만료가 붙은 권한만 주고, 금고가 결제할 때마다 이 권한을 확인한다. 범위를 벗어난 요청은 0원으로 처리되고, 같은 트랜잭션에서 권한이 동결되며 `Blocked` 이벤트가 남는다. 대금 정산은 HSP(Sepolia)로 한다.
+구매사 자금은 HashKey Chain의 AgentVault에 둔다. 구매 Agent 키에는 허용 거래처, 건당·일·총 한도, 만료가 붙은 권한만 주고, 금고가 결제할 때마다 이 권한을 확인한다. 범위 밖 요청은 0원으로 처리되고, 같은 트랜잭션에서 권한이 동결되며 `Blocked` 이벤트가 남는다. 대금 정산은 HSP(Sepolia USDC)로 한다.
 
-정상 Agent는 보내기 전에 금고 `check`를 먼저 호출한다. 그래서 범위 밖 요청이 금고에 바로 들어오면 키가 탈취된 것으로 보고 동결한다.
+정상 Agent는 보내기 전에 금고 `check`를 먼저 호출한다. 그래서 범위 밖 요청이 금고에 바로 들어오면 키가 탈취됐거나 Agent가 속은 것으로 보고 동결한다.
 
-## 역할
+## 구성
 
-| 주체 | 키 | 하는 일 |
-|---|---|---|
-| 구매사 관리자 | MetaMask | 허용 거래처 등록, Agent 권한 부여(G1, G2), 동결 해제, 폐기 |
-| 구매 Agent | 서버 키 | 청구서 확인 → 금고 `check` → 금고 승인 → HSP 서명·제출 → 금고에 HSP 결제 ID 기록 |
-| 공급 Agent | 서버 키 | 외부 계약 서명, HSP 가맹점 주문, 청구서 서명, 정산 확인 |
-| AgentVault | 컨트랙트 | 결제마다 권한 확인, 범위 밖이면 0원·동결·`Blocked` 기록 |
-| EvidenceRegistry | 컨트랙트 | 결제 판단 증거의 해시를 한 번만 기록, 나중에 원본과 대조 |
-| HSP | Sepolia | 스테이블코인 정산. QA 서버 연결 확인, 실결제는 `hsp:pay` 스크립트 |
+```mermaid
+flowchart TB
+    Web["apps/web (Vercel)"] -- "/api 프록시" --> API
+    subgraph API["apps/api (Render)"]
+        Engine["TradeEngine"]
+        BuyerA["구매 Agent G1·G2"]
+        SupplierA["공급 Agent"]
+        Guard["결제 판단·증거"]
+    end
+    Engine --> BuyerA & SupplierA & Guard
+    BuyerA -- "check · authorizeExternal · confirmHsp" --> Vault["AgentVault<br/>HashKey Chain"]
+    Guard -- "freeze (guardian)" --> Vault
+    Guard -- "register" --> Reg["EvidenceRegistry<br/>HashKey Chain"]
+    BuyerA -- "EIP-3009 USDC 서명" --> HSP["HSP MCP<br/>Sepolia"]
+    SupplierA -- "create_order · query_payment" --> HSP
+    Admin["관리자 MetaMask"] -- "grant · revoke · unfreeze" --> Vault
+```
+
+## 역할과 키
+
+| 주체 | 키 | 온체인 권한 | 하는 일 |
+|---|---|---|---|
+| 구매사 관리자 | MetaMask (`0x20F0…B971`) | 금고·증거 저장소 owner | 허용 거래처 등록, Agent 권한 부여(G1, G2), 동결 해제, 폐기 |
+| 구매 Agent G1 | 서버 키 (`0x95cd…423c`) | 권한 범위 안 결제 | 탈취 시연용 |
+| 구매 Agent G2 | 서버 키 (`0x88Ff…Dfda4`) | 권한 범위 안 결제 | 교체 뒤 결제, HSP 서명 |
+| 공급 Agent | 서버 키 (`0x1410…b578`) | 없음 (수취 주소) | 계약 서명, HSP 주문, 청구서 서명, 정산 확인 |
+| 검증 서비스 | 서버 키 (`0x350e…2907`) | 금고 guardian, 증거 등록 키 | 동결, 증거 해시 등록, 정책·판단 서명 |
+
+서버에는 관리자 키를 두지 않는다. 관리자 서명이 필요한 요청은 `WALLET_REQUIRED` 오류와 함께 보낼 금고 함수와 인자를 돌려주고, 브라우저 MetaMask가 서명한다.
 
 ## 폴더
 
 | 경로 | 내용 |
 |---|---|
-| `packages/core` | 공통 타입. 화면 데이터 모양은 `src/security.ts` (프론트 `securityApi.ts`와 필드가 같고 체인 정보가 더 있음) |
+| `packages/core` | 공통 타입. 화면 데이터 모양은 `src/security.ts` |
 | `chains/hashkey/contracts` | `AgentVault.sol`, `EvidenceRegistry.sol`, `TestUSDC.sol` |
 | `chains/hashkey/vault` | viem 클라이언트, 로컬 테스트 체인, 배포·키 스크립트 ([README](chains/hashkey/README.md)) |
 | `chains/hashkey/hsp-adapter` | HSP Agentic Payment MCP 클라이언트 |
@@ -27,50 +48,70 @@
 
 ## 실행
 
-키나 지갑 없이 로컬 체인에서 돈다.
-
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm test
 pnpm --filter @offchase/api start   # 로컬 체인에 금고를 배포하고 API 시작, http://localhost:8790
-pnpm --filter @offchase/api demo    # 다른 터미널에서 처음부터 끝까지 실행
+pnpm --filter @offchase/api demo    # 다른 터미널에서 처음부터 끝까지
 ```
 
-## 데모 흐름
+`.env`가 없으면 mock으로 켜진다. 키도 지갑도 필요 없다.
 
-단계 번호(0~9)는 프론트 목과 같다.
+## 환경변수
 
-1. 외부 Agent 연동, 권한 G1 부여, 외부 계약 v1, 결제 요청 PAY-001
-2. 키 탈취 정황 발생: 탈취한 G1 키로 금고를 직접 호출한다. 금고가 0원 처리하고 동결해서 사고가 생긴다.
-3. 관리자가 MetaMask로 G1 폐기 (폐기 반영 실패도 재현할 수 있다)
-4. 탈취 키로 PAY-001을 다시 실행하면 금고가 거부한다. HSP는 호출되지 않고 지급액은 0이다.
-5. 지급 여부 확인 후 새 Agent에 G2를 주고 PAY-002를 HSP로 정산한다. 같은 결제를 다시 요청하면 금고가 거절한다.
+루트 [`.env.example`](.env.example)을 `.env`로 복사해 쓴다. 서버는 루트 `.env`만 읽고, 이미 설정된 환경변수(키체인에서 꺼낸 값, 호스팅 시크릿)가 우선한다. 키체인 이름은 `HASHKEY_` 접두어를 붙여도 된다 (`HASHKEY_BUYER_AGENT_KEY` → `BUYER_AGENT_KEY`).
 
-## 테스트넷 배포
+| 구분 | 변수 | 값 |
+|---|---|---|
+| 실행 | `MODE` | `mock`(기본) · `live` |
+| | `HSP_MODE` | `mock`(기본) · `mcp` |
+| | `HOST` · `PORT` | 기본 `127.0.0.1` · `8790`. 호스팅에서는 `HOST=0.0.0.0` |
+| | `CORS_ORIGIN` | 프론트 주소 (예: `https://haskey-xi.vercel.app`) |
+| HashKey Chain | `HSK_RPC_URL` · `HSK_CHAIN_ID` | `https://testnet.hsk.xyz` · `133` |
+| | `VAULT_ADDRESS` · `VAULT_FROM_BLOCK` | 금고 주소 · 배포 블록 |
+| | `EVIDENCE_REGISTRY_ADDRESS` · `EVIDENCE_REGISTRY_FROM_BLOCK` | 증거 저장소 주소 · 배포 블록 |
+| | `SUPPLIER_PAYEE` · `ATTACKER_ADDRESS` | Wallet A · Wallet B |
+| | `EXPLORER_URL` · `NETWORK_LABEL` | 탐색기 · 화면 표시 이름 |
+| 비밀 키 | `BUYER_AGENT_KEY` · `BUYER_AGENT_KEY_2` | 구매 Agent G1 · G2 |
+| | `SUPPLIER_AGENT_KEY` | 공급 Agent |
+| | `GUARDIAN_PRIVATE_KEY` | 금고 `guardian()`으로 등록된 키 (동결) |
+| | `EVIDENCE_REGISTRAR_KEY` | 증거 저장소 `isRegistrar`가 true인 키 |
+| | `POLICY_APPROVER_KEY` · `EVIDENCE_WRITER_KEY` | 정책·판단 서명 (오프체인, 온체인 권한 불필요) |
+| HSP | `HSP_MCP_URL` · `HSP_MERCHANT_NAME` | `https://mcp-qa.hashkeymerchant.com/` · `HasKey` |
+| | `HSP_CHAIN_ID` · `HSP_TOKEN_ADDRESS` | `11155111` · Sepolia USDC `0x1c7D…7238` |
+| | `HSP_READ_RPC` | 정산 확인용 Sepolia 읽기 RPC |
+| 거래 | `TRADE_UNIT_PRICE` · `TRADE_QTY` | kg당 USDC, 수량. 테스트 결제는 낮게 (예: `0.1`) |
+| | `LIMIT_PER_PAYMENT` · `LIMIT_DAILY` · `LIMIT_TOTAL` | 권한 한도 |
 
-HashKey Chain Testnet (체인 ID 133)
+현재 테스트넷에서는 검증 서비스 키(`0x350e…2907`) 하나가 guardian과 registrar 권한을 모두 갖고 있어서, 비밀 키 네 칸(`GUARDIAN_PRIVATE_KEY`, `EVIDENCE_REGISTRAR_KEY`, `POLICY_APPROVER_KEY`, `EVIDENCE_WRITER_KEY`)에 같은 키를 넣는다. 정책 승인을 분리하려면 새 키를 만들어 `POLICY_APPROVER_KEY`만 바꾸면 된다.
 
-| | 주소 |
-|---|---|
-| AgentVault (커피의 신) | [`0x9970a2d1320e5758135ef6904a59ac8017e25d9f`](https://testnet-explorer.hskchain.net/address/0x9970a2d1320e5758135ef6904a59ac8017e25d9f) |
-| TestUSDC | `0x0dc92faa4a5b5b17cf0ddd61e9b005375a7a2f3d` |
-| EvidenceRegistry | [`0x1168791188fa45e70e8228455e400784ee67dea1`](https://testnet-explorer.hskchain.net/address/0x1168791188fa45e70e8228455e400784ee67dea1) |
-| 검증 서비스 키 (증거 등록, 금고 가디언) | `0x350ebE1BD651cb00aB32766d0D7Df0f9D6172907` |
-| 관리자 (MetaMask) | `0x20F07Bef0126045643Ee1FF9a4b810450C17B971` |
-| 구매 Agent G1 (탈취 시연용) | `0x95cd1Fea1fCc834c5C0a01F8418F1EF5eAfE423c` |
-| 구매 Agent G2 (교체용) | `0x88Ff2202742Fd214B65E71fcFeca77104EbDfda4` |
-| 공급 Agent | `0x1410e3FF2C328baFE3c7fb5aCAd5c92E0B9bb578` |
+## 배포
 
-RPC `https://testnet.hsk.xyz`, 탐색기 `https://testnet-explorer.hskchain.net`, 배포 기록은 `chains/hashkey/deployments/`에 있다. 컨트랙트 소스는 탐색기에서 검증돼 있다. 함수·증거 저장소 사용법은 [chains/hashkey/README.md](chains/hashkey/README.md).
+| | 어디 | 설정 |
+|---|---|---|
+| 프론트 | Vercel (`apps/web`) | `vercel.json`이 `/api/*`를 백엔드로 프록시 |
+| API | Render (Node, Singapore) | 빌드 `npx pnpm@10 install --frozen-lockfile`, 시작 `cd apps/api && npx tsx src/main.ts`, 헬스체크 `/health` |
 
-## live 모드
+- 로그인 쿠키가 `SameSite=Strict`라서 프론트는 다른 도메인의 API를 직접 부르지 않고, 같은 출처의 `/api`를 프록시로 넘긴다. 백엔드 `CORS_ORIGIN`에는 프론트 주소를 넣는다.
+- 키는 호스팅의 환경변수(시크릿)에만 넣는다. 저장소와 채팅에는 넣지 않는다.
+- 데모 진행 상태는 프로세스 메모리에 있다. 서버가 재시작되면 처음 상태로 돌아가고, 결제 참조는 재시작마다 새 접두어를 붙인다.
+- HSP QA 서버는 일부 클라우드 IP를 Cloudflare에서 막는다. 막히면 `HSP_MODE=mcp` 기동이 실패하므로, 허용을 받기 전까지는 `HSP_MODE=mock`으로 띄운다. 금고·동결·증거 트랜잭션은 그대로 실제 체인에 남는다.
 
-- 키는 맥 키체인에 `HASHKEY_*` 이름으로 저장한다 (`pnpm --filter @offchase/hashkey-vault run keys:new`). 키체인을 못 쓰는 PC는 루트 `.env`에 넣는다 (커밋 안 됨). 저장소와 채팅에는 넣지 않는다.
-- 관리자 서명은 브라우저 MetaMask로 한다. 서버에 관리자 서명이 필요하면 `WALLET_REQUIRED` 오류와 함께 보낼 금고 함수와 인자를 돌려준다.
-- 설정은 루트의 [`.env.example`](.env.example)을 `.env`로 복사해 비밀 값만 채운다. 서버가 켜질 때 자동으로 읽고, 셸 환경변수(키체인에서 꺼낸 값)가 있으면 그쪽이 우선한다.
+## 배포 주소
+
+| 네트워크 | AgentVault | EvidenceRegistry |
+|---|---|---|
+| HashKey Chain 메인넷 (177) | [`0x8590…c23e`](https://hsk.blockscout.com/address/0x85906cacf1d073fde8d3067d1deb53ada69cc23e) | [`0xc17b…e7e3`](https://hsk.blockscout.com/address/0xc17bacff53de4668700757761b40d77f78cbe7e3) |
+| HashKey Chain 테스트넷 (133) | [`0x9970…5d9f`](https://testnet-explorer.hskchain.net/address/0x9970a2d1320e5758135ef6904a59ac8017e25d9f) | [`0x1168…dea1`](https://testnet-explorer.hskchain.net/address/0x1168791188fa45e70e8228455e400784ee67dea1) |
+
+전체 주소와 함수는 [chains/hashkey/README.md](chains/hashkey/README.md), 배포·결제 기록은 [`chains/hashkey/deployments/`](chains/hashkey/deployments/).
 
 ## 막는 범위
 
-- 금고는 송금 시점에 권한을 확인한다. 탈취 키로 Agent 프로그램을 거치지 않고 금고를 직접 호출해도 권한 밖으로는 못 보낸다.
-- HSP(Sepolia) 결제는 Agent 키가 직접 서명한다. 그래서 Agent 키의 Sepolia 잔액은 결제 한 건 금액만 둔다. 키가 털려도 잃는 건 그 한 건이다. 금고는 HSP 결제도 같은 규칙으로 승인하고 기록한다.
-- HSP QA 서버의 체인·토큰 조회는 실제로 확인했다. 데모 엔진은 기본이 HSP 목이고, `HSP_MODE=mcp`로 바꾸면 실제 서버를 쓴다.
+| 상황 | 결과 |
+|---|---|
+| 속은 Agent가 허용 안 된 주소로 결제 요청 | 금고가 0원 처리, 같은 tx에서 동결, `Blocked` 기록 |
+| 탈취 키로 Agent 프로그램을 거치지 않고 금고 직접 호출 | 위와 같음. 금고가 송금 시점에 권한을 확인 |
+| 폐기된 키로 재시도 | 금고 거부, HSP 호출 없음 |
+| 같은 결제 ID 재요청 | 금고가 "이미 처리된 결제"로 거절 |
+| HSP 결제 (Sepolia) | 금고가 같은 규칙으로 승인·기록. 다만 Sepolia 지갑을 직접 막지는 못해서, Agent 키의 Sepolia 잔액은 결제 한 건만 둔다 |

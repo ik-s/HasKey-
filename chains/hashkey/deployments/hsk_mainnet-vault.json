@@ -1,0 +1,14 @@
+{
+  "contract": "AgentVault",
+  "network": "hsk_mainnet",
+  "chain_id": 177,
+  "address": "0x85906cacf1d073fde8d3067d1deb53ada69cc23e",
+  "token": "0x054ed45810DbBAb8B27668922D110669c9D88D0a",
+  "admin": "0x20F07Bef0126045643Ee1FF9a4b810450C17B971",
+  "company": "커피의 신",
+  "tx_hash": "0xd8116e248469dd274d25e48e68b0ee62fc6f074e5f38d5fa6424e5320a03daca",
+  "block": 30958931,
+  "deployer": "0x161761D5ac11cA2eB684d021E94A3bACaA754C43",
+  "deployed_at": "2026-12-03T02:30:12.694Z",
+  "explorer": "https://hsk.blockscout.com/tx/0xd8116e248469dd274d25e48e68b0ee62fc6f074e5f38d5fa6424e5320a03daca"
+}
