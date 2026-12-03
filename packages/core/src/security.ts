@@ -138,6 +138,26 @@ export interface VaultSummary {
   adminOnServer: boolean;
 }
 
+export interface BuyerSession {
+  address: string;
+}
+
+export interface OnboardingPolicy {
+  maxPerPayment: string;
+  dailyCap: string;
+  totalCap: string;
+  expiresAt: number;
+}
+
+export interface BuyerOnboarding {
+  vault: { address: string; token: string; balance: string; owner: string; chainId: number };
+  agent: { name: string; address: string; connected: boolean };
+  payee: { name: string; address: string };
+  policy?: OnboardingPolicy;
+  defaults: OnboardingPolicy;
+  complete: boolean;
+}
+
 export interface DocumentCaseView {
   paymentId: string;
   contract: { contractId: string; payee: string; amountUnits: string; asset: string; token: string; chainId: number; quantity?: number; unitUnits?: string };

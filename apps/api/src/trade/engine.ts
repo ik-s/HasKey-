@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
-import { fromRaw } from "@offchase/core";
+import { fromRaw, toRaw } from "@offchase/core";
 import { EvidenceStore } from "../offchain/store.js";
 import { PaymentCase, baseUnits } from "../offchain/workflow.js";
 import { Contract, Policy, type Bundle, type Trust } from "../offchain/records.js";
@@ -12,10 +12,12 @@ import { verifyBundle, type RegistryAdapter } from "../offchain/verifier.js";
 import {
   COMPANIES,
   type AgentConnection,
+  type BuyerOnboarding,
   type Company,
   type IncidentRecommendation,
   type HspGateway,
   type Label,
+  type OnboardingPolicy,
   type SecurityActivity,
   type SecurityAgent,
   type SecurityIncident,
@@ -38,6 +40,14 @@ export class FlowError extends Error {
   ) {
     super(message);
   }
+}
+
+function usdcUnits(value: string) {
+  if (/^\d{1,33}(\.\d{1,6})?$/.test(value)) {
+    const amount = BigInt(baseUnits(value));
+    if (amount > 0n && amount < 2n ** 128n) return amount;
+  }
+  throw new FlowError("BAD_AMOUNT", "0보다 큰 USDC 금액을 소수점 6자리까지 입력하세요.");
 }
 
 export interface TradeConfig {
@@ -87,6 +97,8 @@ export interface TradeEngineDeps {
   settle?: { mode: "fund" } | { mode: "external"; chainId: number; label: string; explorerTx?: string };
   /** mock: 체인을 처음부터 다시 (금고 새로 배포) */
   resetChain?: () => Promise<{ vault: ViemVault; hsp: HspGateway; registry?: RegistryAdapter }>;
+  mockDeposit?: (amount: bigint) => Promise<void>;
+  presetMockWorkspace?: boolean;
   stepDelayMs?: number;
   now?: () => Date;
   /** 체인 결제 참조 앞부분. 체인 기록은 지울 수 없어 live에서는 실행마다 다르게 */
@@ -155,6 +167,8 @@ interface State {
   revocation?: { id: string; status: "pending" | "failed"; at: string };
   rejectedAt?: string;
   busy?: boolean;
+  onboardingAgent?: boolean;
+  onboardingPolicy?: OnboardingPolicy;
 }
 
 const STEPS: Array<[string,string,SecurityScenario[]]> = [
@@ -196,6 +210,88 @@ export class TradeEngine {
   }
 
   // ---------------- 공개 API (프론트 SecurityApi와 1:1) ----------------
+
+  async vaultOwner() {
+    return (await this.vault.info()).owner;
+  }
+
+  get mode() {
+    return this.d.info.mode;
+  }
+
+  async restoreBuyerAgent() {
+    const mandate = await this.vault.mandate();
+    if (!mandate) return;
+    const matches = (index: 0 | 1) => sameAddr(this.buyer(index).address, mandate.agent);
+    const index = matches(0) ? 0 : matches(1) ? 1 : undefined;
+    if (index !== undefined) {
+      this.s.agents[index] = { index, address: mandate.agent, mandateId: mandate.id, connectedAt: "" };
+    }
+  }
+
+  async prepareMockWorkspace() {
+    if (this.mode !== "mock" || !this.d.presetMockWorkspace) return;
+    await this.ensurePayee();
+    await this.ensureGrant(0);
+    this.s.onboardingAgent = true;
+  }
+
+  async onboarding(): Promise<BuyerOnboarding> {
+    const vault = this.vault;
+    const { onboardingAgent, onboardingPolicy } = this.s;
+    const [info, mandate, head] = await Promise.all([vault.info(), vault.mandate(), vault.head()]);
+    const existing = (this.mode === "live" || this.d.presetMockWorkspace) && mandate &&
+      this.d.buyerKeys.some(key => sameAddr(privateKeyToAccount(key).address, mandate.agent));
+    const policy = onboardingPolicy ?? (existing ? {
+      maxPerPayment: mandate.max_per_payment, dailyCap: mandate.daily_cap, totalCap: mandate.total_cap, expiresAt: mandate.expires_at,
+    } : undefined);
+    return {
+      vault: { address: vault.address, token: info.token, balance: info.balance, owner: info.owner, chainId: this.d.info.chainId },
+      agent: { name: AGENT_NAMES[0], address: this.buyer(0).address, connected: !!(onboardingAgent || policy) },
+      payee: { name: COMPANIES.supplier, address: this.d.supplierPayee },
+      ...(policy ? { policy } : {}),
+      defaults: { maxPerPayment: this.t.maxPerPayment, dailyCap: this.t.dailyCap, totalCap: this.t.totalCap, expiresAt: head.unix + this.t.ttlSeconds },
+      complete: !!policy,
+    };
+  }
+
+  depositMock(amount: string) {
+    return this.serial(async () => {
+      if (!this.d.mockDeposit) throw new FlowError("MOCK_ONLY", "MetaMask에서 Vault로 USDC를 입금하세요.");
+      await this.d.mockDeposit(usdcUnits(amount));
+      this.changed();
+    });
+  }
+
+  connectOnboardingAgent() {
+    return this.serial(async () => {
+      if (this.s.onboardingAgent) return;
+      if (Number((await this.vault.info()).balance) <= 0) throw new FlowError("DEPOSIT_REQUIRED", "Vault에 USDC를 먼저 입금하세요.");
+      this.s.agents[0] ??= { index: 0, address: this.buyer(0).address, connectedAt: this.iso() };
+      this.s.onboardingAgent = true;
+      this.changed();
+    });
+  }
+
+  configureOnboarding(policy: OnboardingPolicy) {
+    return this.serial(async () => {
+      if (!this.s.onboardingAgent) throw new FlowError("AGENT_REQUIRED", "시뮬레이션 Agent를 먼저 연결하세요.");
+      if (this.s.onboardingPolicy) return;
+      if (this.s.phase !== 0) throw new FlowError("DEMO_STARTED", "결제 시나리오가 진행 중입니다. /operator에서 데모를 초기화한 뒤 다시 설정하세요.");
+      if (Number((await this.vault.info()).balance) <= 0) throw new FlowError("DEPOSIT_REQUIRED", "Vault에 USDC를 먼저 입금하세요.");
+      const per = usdcUnits(policy.maxPerPayment);
+      const daily = usdcUnits(policy.dailyCap);
+      const total = usdcUnits(policy.totalCap);
+      if (per > daily || daily > total) throw new FlowError("BAD_POLICY", "건당 한도 ≤ 일일 한도 ≤ 총 한도로 입력하세요.");
+      if (!Number.isSafeInteger(policy.expiresAt) || policy.expiresAt <= (await this.vault.head()).unix) {
+        throw new FlowError("BAD_POLICY", "유효 기간은 현재 시각 이후로 설정하세요.");
+      }
+      await this.ensurePayee(this.mode === "live");
+      await this.ensureGrant(0, policy);
+      this.s.onboardingPolicy = policy;
+      this.changed();
+    });
+  }
 
   run(s: SecurityScenario): Promise<void> {
     if (s === "reset") return this.serial(() => this.reset());
@@ -273,9 +369,9 @@ export class TradeEngine {
   }
 
   /** 외부 Agent 연동 정보 등록 (권한 부여는 관리자가 따로) */
-  connect(input: AgentConnection): Promise<void> {
+  connect(input: AgentConnection, company = this.s.company): Promise<void> {
     return this.serial(async () => {
-      if (this.s.company !== "buyer") throw new FlowError("FORBIDDEN", "기업 관리자 권한이 필요합니다.");
+      if (company !== "buyer") throw new FlowError("FORBIDDEN", "기업 관리자 권한이 필요합니다.");
       const ids = [...AGENT_IDS, ...this.s.custom.map((x) => x.identifier)];
       if (ids.includes(input.identifier as never)) throw new FlowError("DUPLICATE", "이미 사용 중인 Agent 식별자입니다.");
       const expiry = Date.parse(input.expires);
@@ -293,9 +389,9 @@ export class TradeEngine {
   }
 
   /** 보안 담당자의 수동 신고 (자동 탐지 대신) */
-  report(agentId: string): Promise<void> {
+  report(agentId: string, company = this.s.company): Promise<void> {
     return this.serial(async () => {
-      if (this.s.company !== "buyer" || agentId !== AGENT_IDS[0] || this.s.phase !== 2 || this.s.busy) {
+      if (company !== "buyer" || agentId !== AGENT_IDS[0] || this.s.phase !== 2 || this.s.busy) {
         throw new FlowError("NO_INCIDENT", "현재 신고할 수 있는 데모 사고가 없습니다.");
       }
       const at = this.iso();
@@ -310,9 +406,9 @@ export class TradeEngine {
    * 관리자 권한 폐기. 서버에 관리자 키가 있으면(mock) 여기서 보내고,
    * 없으면(MetaMask) 브라우저가 보낸 뒤 txHash와 함께 이걸 불러 체인 상태를 확인한다.
    */
-  revoke(agentId: string, txHash?: string): Promise<void> {
+  revoke(agentId: string, txHash?: string, company = this.s.company): Promise<void> {
     return this.serial(async () => {
-      if (this.s.company !== "buyer") throw new FlowError("FORBIDDEN", "자사 Agent의 유효한 결제 권한만 폐기할 수 있습니다.");
+      if (company !== "buyer") throw new FlowError("FORBIDDEN", "자사 Agent의 유효한 결제 권한만 폐기할 수 있습니다.");
       const custom = this.s.custom.find((x) => x.identifier === agentId && !x.revokedAt);
       const idx = AGENT_IDS.indexOf(agentId as (typeof AGENT_IDS)[number]);
       const a = idx >= 0 ? this.s.agents[idx] : undefined;
@@ -362,9 +458,9 @@ export class TradeEngine {
    * 키 교체: 관리자 승인 한 번으로 G1 폐기 + G2 발급. 금고 grant()가 새 키에 권한을 주면서 이전 권한을 같은 tx에서 폐기한다.
    * mock은 서버 관리자 키로 보내고, live는 MetaMask로 grant를 보낸 뒤 txHash와 함께 다시 부른다.
    */
-  rotate(agentId: string, txHash?: string): Promise<void> {
+  rotate(agentId: string, txHash?: string, company = this.s.company): Promise<void> {
     return this.serial(async () => {
-      if (this.s.company !== "buyer" || agentId !== AGENT_IDS[0]) throw new FlowError("FORBIDDEN", "자사 구매 Agent G1만 교체할 수 있습니다.");
+      if (company !== "buyer" || agentId !== AGENT_IDS[0]) throw new FlowError("FORBIDDEN", "자사 구매 Agent G1만 교체할 수 있습니다.");
       const g1 = this.s.agents[0];
       if (!g1 || g1.revokedAt || this.s.agents[1]) throw new FlowError("NOT_ACTIVE", "교체할 수 있는 G1 권한이 없습니다.");
       if (this.s.busy) throw new FlowError("BUSY", "다른 처리 완료 후 다시 시도하세요.");
@@ -388,9 +484,9 @@ export class TradeEngine {
     });
   }
 
-  review(incidentId: string): Promise<void> {
+  review(incidentId: string, company = this.s.company): Promise<void> {
     return this.serial(async () => {
-      if (this.s.company !== "buyer" || incidentId !== INCIDENT_ID || ![3,4,5].includes(this.s.phase) || this.s.busy) {
+      if (company !== "buyer" || incidentId !== INCIDENT_ID || ![3,4,5].includes(this.s.phase) || this.s.busy) {
         throw new FlowError("NO_INCIDENT", "현재 확인할 수 있는 사고가 없습니다.");
       }
       const inc = this.s.incident!;
@@ -428,16 +524,22 @@ export class TradeEngine {
     this.recovery = undefined;
     this.run_ += 1;
     this.s = fresh();
+    if (this.mode === "live") await this.restoreBuyerAgent();
+    else await this.prepareMockWorkspace();
     this.changed();
   }
 
   private async start() {
     const t = this.t;
     const amount = mul(t.unitPrice, t.qty);
+    if (this.d.mockDeposit && !this.s.onboardingAgent && Number((await this.vault.info()).balance) === 0) {
+      await this.d.mockDeposit(BigInt(baseUnits(amount)));
+    }
     await this.ensurePayee();
     const a0 = await this.ensureGrant(0);
     this.log("connection", "외부 Agent 연동 완료", "API로 외부 Agent와 금고 결제 경로 연결", "커피의 신 개발자", "agent", AGENT_IDS[0], "blue", true);
-    this.log("grant", "결제 권한 G1 등록", `허용 상대방 ${COMPANIES.supplier} · 건당 ${t.maxPerPayment} / 일 ${t.dailyCap} / 총 ${t.totalCap} USDC`, ADMIN, "agent", AGENT_IDS[0], "blue", true, a0.grantTx);
+    const policy = this.s.onboardingPolicy;
+    this.log("grant", "결제 권한 G1 등록", `허용 상대방 ${COMPANIES.supplier} · 건당 ${policy?.maxPerPayment ?? t.maxPerPayment} / 일 ${policy?.dailyCap ?? t.dailyCap} / 총 ${policy?.totalCap ?? t.totalCap} USDC`, ADMIN, "agent", AGENT_IDS[0], "blue", true, a0.grantTx);
     this.advance(1);
     this.s.busy = true;
     try {
@@ -631,10 +733,10 @@ export class TradeEngine {
     return this.d.settle?.mode === "external" ? this.d.settle : undefined;
   }
 
-  private async ensurePayee() {
+  private async ensurePayee(requireWallet = false) {
     if (await this.vault.isAllowedPayee(this.d.supplierPayee)) return;
     const info = await this.vault.info();
-    if (!this.vault.hasKey(info.owner)) {
+    if (requireWallet || !this.vault.hasKey(info.owner)) {
       throw new FlowError("WALLET_REQUIRED", "관리자 지갑(MetaMask)으로 공급사를 허용 거래처로 등록하세요.", {
         vault: this.vault.address, owner: info.owner, function: "setPayee", args: [this.d.supplierPayee, true, COMPANIES.supplier],
       });
@@ -643,22 +745,34 @@ export class TradeEngine {
   }
 
   /** 구매 Agent i에 권한을 준다. 관리자 키가 없으면 MetaMask로 이미 줬는지 확인한다 */
-  private async ensureGrant(i: 0 | 1): Promise<AgentRec> {
+  private async ensureGrant(i: 0 | 1, requested?: OnboardingPolicy): Promise<AgentRec> {
     const address = this.buyer(i).address;
     const info = await this.vault.info();
     const cur = await this.vault.mandate();
     const { unix } = await this.vault.head();
-    const rec: AgentRec = { index: i, address, connectedAt: this.iso() };
-    if (cur && cur.status === "ACTIVE" && sameAddr(cur.agent, address) && cur.expires_at > unix) {
+    const policy = requested ?? {
+      maxPerPayment: this.s.onboardingPolicy?.maxPerPayment ?? this.t.maxPerPayment,
+      dailyCap: this.s.onboardingPolicy?.dailyCap ?? this.t.dailyCap,
+      totalCap: this.s.onboardingPolicy?.totalCap ?? this.t.totalCap,
+      expiresAt: this.s.onboardingPolicy?.expiresAt ?? unix + this.t.ttlSeconds,
+    };
+    const rec: AgentRec = { index: i, address, connectedAt: this.s.agents[i]?.connectedAt ?? this.iso() };
+    const matching = !requested || (cur && cur.expires_at === policy.expiresAt &&
+      baseUnits(cur.max_per_payment) === baseUnits(policy.maxPerPayment) &&
+      baseUnits(cur.daily_cap) === baseUnits(policy.dailyCap) &&
+      baseUnits(cur.total_cap) === baseUnits(policy.totalCap));
+    if (matching && cur && cur.status === "ACTIVE" && sameAddr(cur.agent, address) && cur.expires_at > unix) {
+      const previous = this.s.agents[i];
+      if (previous?.mandateId === cur.id) return previous;
       rec.mandateId = cur.id; // MetaMask로 이미 부여됨
     } else {
-      if (!this.vault.hasKey(info.owner)) {
+      if ((requested && this.mode === "live") || !this.vault.hasKey(info.owner)) {
         throw new FlowError("WALLET_REQUIRED", `관리자 지갑(MetaMask)으로 구매 Agent ${short(address)}에 권한을 부여하세요.`, {
           vault: this.vault.address, owner: info.owner, function: "grant",
-          args: [address, this.raw(this.t.maxPerPayment), this.raw(this.t.dailyCap), this.raw(this.t.totalCap), String(unix + this.t.ttlSeconds)],
+          args: [address, this.raw(policy.maxPerPayment), this.raw(policy.dailyCap), this.raw(policy.totalCap), String(policy.expiresAt)],
         });
       }
-      const r = await this.vault.as(info.owner).grant({ agent: address, max_per_payment: this.t.maxPerPayment, daily_cap: this.t.dailyCap, total_cap: this.t.totalCap, expires_at: unix + this.t.ttlSeconds });
+      const r = await this.vault.as(info.owner).grant({ agent: address, max_per_payment: policy.maxPerPayment, daily_cap: policy.dailyCap, total_cap: policy.totalCap, expires_at: policy.expiresAt });
       const g = r.events.find((e) => e.name === "MandateGranted");
       rec.mandateId = g && "mandate_id" in g ? g.mandate_id : (await this.vault.info()).current_mandate;
       rec.grantTx = this.txl(r);
@@ -715,7 +829,7 @@ export class TradeEngine {
 
   // ---------------- 화면 ----------------
 
-  async view(scope: ViewScope = "workspace"): Promise<SecurityView> {
+  async view(scope: ViewScope = "workspace", company = this.s.company): Promise<SecurityView> {
     const s = this.s;
     const t = this.t;
     const [info, head] = await Promise.all([this.vault.info(), this.vault.head()]);
@@ -733,7 +847,7 @@ export class TradeEngine {
       if (mandate?.status === "ACTIVE") return { text: "유효", tone: "green" };
       return { text: record?.mandateId ? "권한 확인 필요" : "권한 미부여", tone: "neutral" };
     };
-    const buyerView = s.company === "buyer";
+    const buyerView = company === "buyer";
 
     const [title, next, available] = STEPS[s.phase]!;
     const demo =
@@ -848,7 +962,7 @@ export class TradeEngine {
       : [];
 
     const view: SecurityView = {
-      company: s.company,
+      company,
       agents,
       payments,
       demo,
@@ -902,7 +1016,7 @@ export class TradeEngine {
   }
 
   private raw(a: string) {
-    return String(BigInt(Math.round(Number(a) * 10 ** this.vault.dec)));
+    return toRaw(a, this.vault.dec).toString();
   }
 
   /** 체인 결제 참조. 지울 수 없으므로 실행마다 다르게 */

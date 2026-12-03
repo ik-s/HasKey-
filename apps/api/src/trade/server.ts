@@ -21,6 +21,7 @@ import { agentVaultAbi } from "@offchase/hashkey-vault";
 import { DocumentError, PDF_LIMIT } from "../offchain/documents.js";
 import { ZodError } from "zod";
 import { FlowError, type TradeEngine } from "./engine.js";
+import { createWalletSessions } from "./walletSession.js";
 
 export interface TradeServerDeps {
   engine: TradeEngine;
@@ -65,6 +66,7 @@ async function readJson(req: IncomingMessage,limit = 10000): Promise<Record<stri
 export function createTradeHandler(deps: TradeServerDeps) {
   const cors = deps.corsOrigin ?? "http://localhost:5173";
   const { engine } = deps;
+  const sessions = createWalletSessions();
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": cors, "cache-control": "no-store" });
     res.end(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
@@ -89,8 +91,65 @@ export function createTradeHandler(deps: TradeServerDeps) {
         return void res.end();
       }
       if (is("GET", "health")) return json(res, 200, { ok: true });
+      const sessionOrigin = !origin || origin === cors || (cors === "http://localhost:5173" && origin === "http://127.0.0.1:5173");
+      const walletOrigin = origin ?? cors;
+      const session = sessionOrigin ? sessions.read(req, origin) : null;
+      if (is("GET", "api", "auth", "session")) {
+        return json(res, 200, { session, mode: engine.mode, chainId: deps.wallet.chainId, chainName: deps.wallet.chainName });
+      }
+      if (p[0] === "api" && p[1] === "auth") {
+        if (!sessionOrigin) throw new HttpError(403, "ORIGIN", "서비스에 등록된 주소에서 로그인하세요.");
+        if (is("POST", "api", "auth", "challenge")) {
+          const { address, chainId = deps.wallet.chainId } = await readJson(req);
+          if (typeof chainId !== "number" || !Number.isSafeInteger(chainId) || chainId <= 0 ||
+              (engine.mode === "live" && chainId !== deps.wallet.chainId)) {
+            throw new HttpError(400, "WRONG_CHAIN", "MetaMask의 네트워크를 확인하세요.");
+          }
+          const challenge = typeof address === "string" ? sessions.challenge(address, walletOrigin, chainId) : null;
+          if (!challenge) throw new HttpError(400, "BAD_CHALLENGE", "지갑 주소를 확인하고 다시 시도하세요.");
+          return json(res, 200, challenge);
+        }
+        if (is("POST", "api", "auth", "verify")) {
+          const { nonce, signature } = await readJson(req);
+          const address = typeof nonce === "string" && typeof signature === "string" ? await sessions.verify(nonce, signature, walletOrigin) : null;
+          if (!address) throw new HttpError(401, "BAD_SIGNATURE", "서명이 유효하지 않거나 만료되었습니다. 다시 로그인하세요.");
+          if (engine.mode === "live" && (await engine.vaultOwner()).toLowerCase() !== address.toLowerCase()) {
+            throw new HttpError(403, "WALLET_FORBIDDEN", "이 지갑은 커피의 신 Vault 관리자로 등록되어 있지 않습니다.");
+          }
+          if (!sessions.login(req, res, address, walletOrigin)) throw new HttpError(503, "SESSION_LIMIT", "잠시 후 다시 로그인하세요.");
+          return json(res, 200, { address });
+        }
+        if (is("POST", "api", "auth", "logout")) {
+          sessions.logout(req, res, walletOrigin);
+          return json(res, 200, { ok: true });
+        }
+        throw new HttpError(404, "NOT_FOUND", "알 수 없는 로그인 요청입니다.");
+      }
+      if (p[0] === "api" && (engine.mode === "live" || p[1] === "onboarding") && !session) {
+        throw new HttpError(401, "SIGN_IN_REQUIRED", "MetaMask로 로그인하세요.");
+      }
+      if (is("GET", "api", "onboarding")) return json(res, 200, await engine.onboarding());
+      if (is("POST", "api", "onboarding", "deposit")) {
+        const { amount } = await readJson(req);
+        if (typeof amount !== "string") throw new HttpError(400, "BAD_AMOUNT", "USDC 금액을 입력하세요.");
+        await engine.depositMock(amount);
+        return json(res, 200, await engine.onboarding());
+      }
+      if (is("POST", "api", "onboarding", "agent")) {
+        await engine.connectOnboardingAgent();
+        return json(res, 200, await engine.onboarding());
+      }
+      if (is("POST", "api", "onboarding", "policy")) {
+        const { maxPerPayment, dailyCap, totalCap, expiresAt } = await readJson(req);
+        if (typeof maxPerPayment !== "string" || typeof dailyCap !== "string" || typeof totalCap !== "string" || typeof expiresAt !== "number") {
+          throw new HttpError(400, "BAD_POLICY", "결제 한도와 유효 기간을 입력하세요.");
+        }
+        await engine.configureOnboarding({ maxPerPayment, dailyCap, totalCap, expiresAt });
+        return json(res, 200, { ok: true });
+      }
       const scope = url.searchParams.get("scope") === "operator" ? "operator" : "workspace";
-      if (is("GET", "api", "view")) return json(res, 200, await engine.view(scope));
+      const buyer = session ? "buyer" : undefined;
+      if (is("GET", "api", "view")) return json(res, 200, await engine.view(scope, scope === "workspace" && url.searchParams.get("presentation") !== "1" ? buyer : undefined));
       if (is("POST","api","documents")) {
         if ((req.headers["content-type"] ?? "").split(";")[0] !== "application/pdf") throw new HttpError(415,"TYPE","application/pdf 필요");
         await engine.upload(await readBytes(req,PDF_LIMIT),url.searchParams.get("name") ?? "invoice.pdf");
@@ -137,27 +196,27 @@ export function createTradeHandler(deps: TradeServerDeps) {
         return json(res, 200, { ok: true });
       }
       if (is("POST", "api", "agents")) {
-        await engine.connect((await readJson(req)) as unknown as AgentConnection);
+        await engine.connect((await readJson(req)) as unknown as AgentConnection, buyer);
         return json(res, 200, { ok: true });
       }
       if (is("POST", "api", "agents", "*", "report")) {
-        await engine.report(p[2]!);
+        await engine.report(p[2]!, buyer);
         return json(res, 200, { ok: true });
       }
       if (is("POST", "api", "agents", "*", "revoke")) {
         const b = await readJson(req);
         const tx = typeof b.txHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(b.txHash) ? b.txHash : undefined;
-        await engine.revoke(p[2]!, tx);
+        await engine.revoke(p[2]!, tx, buyer);
         return json(res, 200, { ok: true });
       }
       if (is("POST", "api", "agents", "*", "rotate")) {
         const b = await readJson(req);
         const tx = typeof b.txHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(b.txHash) ? b.txHash : undefined;
-        await engine.rotate(p[2]!, tx);
+        await engine.rotate(p[2]!, tx, buyer);
         return json(res, 200, { ok: true });
       }
       if (is("POST", "api", "incidents", "*", "review")) {
-        await engine.review(p[2]!);
+        await engine.review(p[2]!, buyer);
         return json(res, 200, { ok: true });
       }
       if (is("GET", "api", "events")) return sse(req, res);

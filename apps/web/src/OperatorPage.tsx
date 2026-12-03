@@ -41,7 +41,7 @@ export function OperatorPage({view,api,error,retry}:{view?:SecurityView;api:Secu
     <PageHeading title="외부 업무 시뮬레이터">기업의 외부 업무와 결제 요청을 재현합니다. 검증 결과는 발표용 Workspace에 반영됩니다.</PageHeading>
     {error && <div className="load-error" role="alert">{error}<button className="button compact" onClick={retry}>다시 시도</button></div>}
     <Card title="발표 워크스페이스"><div className="operator-settings"><label>발표 관점<select value={view?.company ?? 'buyer'} disabled={!view || !!pending || !!error} onChange={e=>void run('전환',()=>api.setWorkspace(e.target.value==='supplier'?'supplier':'buyer'))}>
-      {Object.entries(companies).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label><a href="/" target="_blank" rel="noreferrer">발표 화면 열기 <ChevronRight size={14}/></a>
+      {Object.entries(companies).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label><a href="/presentation" target="_blank" rel="noreferrer">발표 화면 열기 <ChevronRight size={14}/></a>
       {!buyer && view && <p>외부 결제 요청 시뮬레이션은 구매기업 관점에서 실행합니다.</p>}
       <button className="button compact" disabled={!view || !!pending || !!error} onClick={()=>void run('초기화',()=>api.run('reset'))}>{pending==='초기화'?'초기화 중…':'데모 초기화'}</button>
     </div></Card>

@@ -1,9 +1,10 @@
-import type { Address, EIP1193Provider, Hex } from 'viem'
+import type { Address, Hex } from 'viem'
 import { request } from './backend'
+import { metaMask } from './buyerWallet'
 
 export type WalletAction = { vault:string; owner:string; function:string; args:unknown[] }
 export async function sendAdminAction(action:WalletAction):Promise<Hex> {
-  const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum
+  const provider=metaMask()
   if(!provider) throw new Error('금고 관리자 지갑을 연결한 브라우저에서 실행하세요.')
   const config=await request<{chainId:number;vault:string;owner:string}>('config')
   const equal=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase()

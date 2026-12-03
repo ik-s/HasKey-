@@ -29,9 +29,10 @@ export async function createMockChain(fund = "10000", settle: "fund" | "external
   return { ...c, registry, hsp };
 }
 
-export async function createMockTradeEngine(o: { stepDelayMs?: number; trade?: Partial<TradeConfig>; settle?: "fund" | "external" } = {}) {
+export async function createMockTradeEngine(o: { stepDelayMs?: number; trade?: Partial<TradeConfig>; settle?: "fund" | "external"; initialFund?: string; presetMockWorkspace?: boolean } = {}) {
   const mode = o.settle ?? "external";
-  let chain = await createMockChain("10000", mode);
+  const fund = o.initialFund ?? "10000";
+  let chain = await createMockChain(fund, mode);
   const engine = new TradeEngine({
     vault: chain.vault,
     registry: chain.registry,
@@ -44,13 +45,24 @@ export async function createMockTradeEngine(o: { stepDelayMs?: number; trade?: P
     attackerWallet: chain.accounts.attacker,
     info: { mode: "mock", network: "Mock chain (in-process) · no real funds", hspMode: "mock", chainId: 31337 },
     stepDelayMs: o.stepDelayMs ?? 0,
+    presetMockWorkspace: o.presetMockWorkspace === true,
     settle: mode === "external" ? { mode: "external", chainId: 11155111, label: "Sepolia", explorerTx: "https://sepolia.etherscan.io/tx/" } : { mode: "fund" },
     ...(o.trade ? { trade: o.trade } : {}),
+    mockDeposit: async (amount) => {
+      const wallet = createWalletClient({
+        chain: foundry, transport: custom({ request: (a) => chain.publicClient.request(a as never) }),
+        account: privateKeyToAccount(TEST_KEYS.admin),
+      });
+      const hash = await wallet.writeContract({ address: chain.token, abi: testUsdcAbi, functionName: "mint", args: [chain.vault.address, amount] });
+      const receipt = await chain.publicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== "success") throw new Error("테스트 USDC 입금에 실패했습니다.");
+    },
     resetChain: async () => {
       await chain.close();
-      chain = await createMockChain("10000", mode);
+      chain = await createMockChain(fund, mode);
       return { vault: chain.vault, hsp: chain.hsp, registry: chain.registry };
     },
   });
+  await engine.prepareMockWorkspace();
   return { engine, chain: () => chain, close: () => chain.close() };
 }

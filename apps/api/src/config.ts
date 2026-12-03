@@ -58,7 +58,10 @@ export async function createAppFromEnv(rawEnv: Env = process.env) {
   const corsOrigin = env.CORS_ORIGIN;
 
   if (mode === "mock") {
-    const m = await createMockTradeEngine({ stepDelayMs, trade: tradeFromEnv(env) });
+    const m = await createMockTradeEngine({
+      stepDelayMs, trade: tradeFromEnv(env), presetMockWorkspace: true,
+      initialFund: env.MOCK_INITIAL_VAULT_USDC ?? "10000",
+    });
     const handler = createTradeHandler({ engine: m.engine, ...(corsOrigin ? { corsOrigin } : {}), wallet: { chainId: 31337, chainName: "Mock chain" } });
     return { engine: m.engine, handler, mode, pollMs: 0, describe: "mock: in-process chain with a real AgentVault + mock HSP" };
   }
@@ -139,6 +142,7 @@ export async function createAppFromEnv(rawEnv: Env = process.env) {
     // 체인의 결제 참조(ref)는 지울 수 없으므로 서버를 켤 때마다 앞에 붙인다
     idPrefix: `${stamp}-`,
   });
+  await engine.restoreBuyerAgent();
   const handler = createTradeHandler({
     engine,
     ...(corsOrigin ? { corsOrigin } : {}),

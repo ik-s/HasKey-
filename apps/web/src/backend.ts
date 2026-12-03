@@ -1,6 +1,6 @@
 import type { SecurityApi, SecurityView } from './securityApi'
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(message:string,readonly code:string,readonly details?:import('./adminWallet').WalletAction){super(message)}
 }
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -10,17 +10,20 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
   const data = await res.json().catch(() => {
     throw new ApiError('결제 보안 API의 응답을 읽지 못했습니다. 다시 시도하세요.','INVALID_RESPONSE')
   })
-  if (!res.ok) throw new ApiError(data?.error?.message ?? 'API 오류 ' + res.status,data?.error?.code,data?.error?.details)
+  if (!res.ok) {
+    if (data?.error?.code === 'SIGN_IN_REQUIRED') window.dispatchEvent(new Event('haskey:session-expired'))
+    throw new ApiError(data?.error?.message ?? 'API 오류 ' + res.status,data?.error?.code,data?.error?.details)
+  }
   return data as T
 }
 export async function post(path: string, body: unknown = {}) {
   await request(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
 }
-async function adminCommand(path:string) {
+export async function adminCommand(path:string, body: object = {}) {
   let txHash:string|undefined
   const handled=new Set<string>()
   for (;;) {
-    try { await post(path,txHash?{txHash}:{}); return }
+    try { await post(path, { ...body, ...(txHash ? { txHash } : {}) }); return }
     catch(e){
       if(!(e instanceof ApiError) || e.code!=='WALLET_REQUIRED' || !e.details || handled.has(e.details.function)) throw e
       handled.add(e.details.function)
